@@ -1,4 +1,1 @@
-# WebView 通过反射调用 @JavascriptInterface 方法，名字不能被混淆。
--keepclassmembers class * {
-    @android.webkit.JavascriptInterface <methods>;
-}
+# 项目不再使用 WebView；如后续引入需要反射调用的原生接口，在此补充 keep 规则。

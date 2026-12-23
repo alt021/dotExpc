@@ -1,6 +1,5 @@
 package com.dotexpc.app.ui.theme
 
-import androidx.compose.ui.graphics.Color
 import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.darkColorScheme
 import top.yukonga.miuix.kmp.theme.lightColorScheme

@@ -24,11 +24,13 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -46,7 +48,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
@@ -103,7 +104,6 @@ enum class AppTab(
 ) {
     HOME("主页", "HOME", AppIcons.HomeFilled, AppIcons.HomeOutline),
     PICKUP("取件码", "PICKUPS", AppIcons.PickupFilled, AppIcons.PickupOutline),
-    IDENTITY("身份码", "IDENTITY", AppIcons.IdentityFilled, AppIcons.IdentityOutline),
     OPTIONS("选项", "SETTINGS", AppIcons.SettingsFilled, AppIcons.SettingsOutline),
 }
 
@@ -130,6 +130,8 @@ fun FloatingTabBar(
     onSelect: (AppTab) -> Unit,
     modifier: Modifier = Modifier,
     backdrop: LayerBackdrop? = null,
+    /** 嵌在胶囊右侧的独立动作（身份码快捷入口按钮）；为 null 时底栏保持居中。 */
+    action: (@Composable () -> Unit)? = null,
 ) {
     val colors = MiuixTheme.colorScheme
     val isInDark = colors.background.luminance() < 0.5f
@@ -234,13 +236,21 @@ fun FloatingTabBar(
     }
 
     val bottomPadding = floatingTabBarBottomPadding()
+    // 右侧嵌入独立动作时，胶囊整体左移，给 64dp 动作 + 12dp 间距让位。
+    val actionGap = 12.dp
+    val actionSize = 64.dp
+    val endInset = if (action != null) {
+        28.dp + actionSize + actionGap
+    } else {
+        28.dp
+    }
 
     Box(
         modifier = modifier
             // 胶囊两侧和下方的留白也吞掉点击，避免误触到页面内容。
             .pointerInput(Unit) { detectTapGestures { } }
             .width(IntrinsicSize.Min)
-            .padding(start = 28.dp, end = 28.dp, bottom = bottomPadding),
+            .padding(start = 28.dp, end = endInset, bottom = bottomPadding),
         contentAlignment = Alignment.CenterStart,
     ) {
         Row(
@@ -450,6 +460,21 @@ fun FloatingTabBar(
                         }
                     }
                 }
+            }
+        }
+
+        // 底栏右侧的独立动作（身份码快捷入口按钮）：位于胶囊之外、与胶囊同一行，
+        // 胶囊已按 actionGap 为它让出位置。
+        if (action != null) {
+            // 外层 padding 已经为它让出了右侧 64dp + 间距的位置；把动作从内容区右缘
+            // 再右移同样距离，正好落进那块留白里，与胶囊并排且右缘对齐。
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .offset(x = actionSize + actionGap),
+                contentAlignment = Alignment.Center,
+            ) {
+                action()
             }
         }
     }

@@ -17,8 +17,9 @@ android {
         applicationId = "com.dotexpc.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "1.0.0"
+        // 1.2.1：内部版本号按 major*10000 + minor*100 + patch 同步为 10201
+        versionCode = 10201
+        versionName = "1.2.1"
     }
 
     buildTypes {
@@ -65,6 +66,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.browser)
+    implementation(libs.androidx.graphics.shapes)
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
@@ -75,11 +77,11 @@ dependencies {
     implementation(libs.compose.ui.tooling.preview)
 
     implementation(libs.miuix.ui)
-    implementation(libs.miuix.icons)
     implementation(libs.miuix.nav)
     implementation(libs.miuix.shader)
 
     implementation(libs.backdrop)
+    implementation(libs.kyant.shapes)
 
     debugImplementation(libs.compose.ui.tooling)
 }

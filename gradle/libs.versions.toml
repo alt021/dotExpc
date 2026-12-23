@@ -27,6 +27,9 @@ miuix = "0.9.4"
 
 # --- 液态玻璃：Kyant0/AndroidLiquidGlass（Apache 2.0），2.0.1 依赖 compose 1.12.0，与 BOM 对齐 ---
 backdrop = "2.0.1"
+# AndroidLiquidGlass 的 lens 折射只接受 RoundedRectangularShape / CornerBasedShape，
+# 连续曲率圆角矩形用它的 RoundedRectangle（Continuous），与 backdrop 的运行时依赖版本一致。
+kyantShapes = "1.2.1"
 
 # Material 图标：图标资源是独立冻结的制品，最后由 BOM 之外的 1.7.8 提供
 materialIcons = "1.7.8"
@@ -37,12 +40,15 @@ coreKtx = "1.19.1"
 lifecycle = "2.11.0"
 # 外部链接用 Custom Tabs 打开：支持应用内浏览的浏览器（Chrome/Firefox/Edge 等）
 browser = "1.10.0"
+# 连续曲率（smooth corner）形状：AndroidX graphics-shapes。用于身份码快捷入口的展开/收起形变。
+graphicsShapes = "1.0.1"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycle" }
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
 androidx-browser = { group = "androidx.browser", name = "browser", version.ref = "browser" }
+androidx-graphics-shapes = { group = "androidx.graphics", name = "graphics-shapes", version.ref = "graphicsShapes" }
 
 # 版本由 compose-bom 统一管理，此处刻意不写 version
 compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
@@ -57,7 +63,6 @@ compose-material-icons = { group = "androidx.compose.material", name = "material
 
 # Miuix：纯 Android 工程直接用 miuix-ui，Gradle 会自动选 android 变体
 miuix-ui = { group = "top.yukonga.miuix.kmp", name = "miuix-ui", version.ref = "miuix" }
-miuix-icons = { group = "top.yukonga.miuix.kmp", name = "miuix-icons", version.ref = "miuix" }
 # 子页转场与手势返回：KernelSU 同款，带视差、压暗、圆角裁剪和预判返回
 miuix-nav = { group = "top.yukonga.miuix.kmp", name = "miuix-nav", version.ref = "miuix" }
 # 运行时着色器：关于页的 OS3 动态渐变背景（AGSL，API 33+）
@@ -65,6 +70,7 @@ miuix-shader = { group = "top.yukonga.miuix.kmp", name = "miuix-shader", version
 
 # 液态玻璃底栏的离屏采样与折射，纯 Android 工程由 Gradle 选 android 变体
 backdrop = { group = "io.github.kyant0", name = "backdrop", version.ref = "backdrop" }
+kyant-shapes = { group = "io.github.kyant0", name = "shapes", version.ref = "kyantShapes" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

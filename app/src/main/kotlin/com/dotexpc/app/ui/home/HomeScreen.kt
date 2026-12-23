@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -26,8 +25,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,9 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -54,17 +49,13 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.dotexpc.app.data.AppSessions
 import com.dotexpc.app.data.AppSettings
 import com.dotexpc.app.data.HitokotoStore
 import com.dotexpc.app.data.HomeBackground
 import com.dotexpc.app.data.PickupStore
-import com.dotexpc.app.data.Platform
 import com.dotexpc.app.ui.component.AppButton
 import com.dotexpc.app.ui.component.AppButtonKind
-import com.dotexpc.app.ui.component.AppCard
 import com.dotexpc.app.ui.component.AppDialog
-import com.dotexpc.app.ui.component.accent
 import com.dotexpc.app.ui.theme.EfType
 import com.dotexpc.app.ui.theme.LocalEfColors
 import com.dotexpc.app.ui.theme.LocalEndfield
@@ -78,16 +69,14 @@ import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-/** 主页：顶部一言 + 待取数量，下方两个平台的绑定状态。 */
+/** 主页：顶部一言 + 待取数量；身份码快捷入口已移到悬浮底栏右侧。 */
 @Composable
 fun HomeScreen(
-    sessions: AppSessions,
     settings: AppSettings,
     hitokoto: HitokotoStore,
     pickups: PickupStore,
-    onLogin: (Platform) -> Unit,
-    onOpenOptions: () -> Unit,
-    pddOfficialMode: Boolean,
+    /** 本次打开应用的随机种子，供待取热力图每次回到前台重新随机分布。 */
+    heatmapSeed: Long,
     modifier: Modifier = Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -116,7 +105,8 @@ fun HomeScreen(
         }
     }
     val hero = quote.ifBlank { greetingFor(greeting) }
-    val pending = pickups.pendingCount
+    val pendingItems = pickups.codes.filter { !it.picked }
+    val pending = pendingItems.size
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
 
@@ -176,27 +166,21 @@ fun HomeScreen(
 
             Spacer(Modifier.weight(1f))
 
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Platform.entries.forEach { platform ->
-                    val officialApp = pddOfficialMode && platform == Platform.PDD
-                    val bound = !officialApp && sessions.get(platform).state.bound
-                    AccountStatusCard(
-                        platform = platform,
-                        bound = bound,
-                        officialApp = officialApp,
-                        // 已绑定的卡片不再跳转，只有尚未绑定时点击才去登录。
-                        onClick = if (bound || officialApp) null else ({ onLogin(platform) }),
-                        // 绑定/解绑统一在选项页顶部处理。
-                        onManage = onOpenOptions,
-                    )
-                }
+            // 待取热力图：浮在底栏上方的这一块区域，每件未取快递点亮一个点。
+            // 可在「选项 → 显示热力图」里关闭（默认开启）。
+            if (settings.homeHeatmapEnabled) {
+                PendingHeatmap(
+                    items = pendingItems,
+                    seed = heatmapSeed,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 28.dp),
+                )
             }
 
             Spacer(Modifier.height(116.dp))
         }
+
 
         AppDialog(
             show = showQuote,
@@ -493,59 +477,6 @@ private fun HomeContour(modifier: Modifier = Modifier) {
                 path = path,
                 color = lineColor.copy(alpha = lineAlpha * fade * if (indexLine) 1f else 0.7f),
                 style = Stroke(width = stroke),
-            )
-        }
-    }
-}
-
-@Composable
-private fun AccountStatusCard(
-    platform: Platform,
-    bound: Boolean,
-    officialApp: Boolean,
-    onClick: (() -> Unit)?,
-    onManage: () -> Unit,
-) {
-    val colors = MiuixTheme.colorScheme
-    val endfield = LocalEndfield.current
-
-    AppCard(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 18.dp,
-        insideMargin = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(if (endfield) 7.dp else 8.dp)
-                    .then(if (endfield) Modifier else Modifier.clip(CircleShape))
-                    .background(if (endfield) LocalEfColors.current.signal else platform.accent),
-            )
-            Text(
-                text = platform.title,
-                style = MiuixTheme.textStyles.main,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = when {
-                    officialApp -> "无需登录"
-                    bound -> "解除绑定"
-                    else -> "绑定"
-                },
-                style = MiuixTheme.textStyles.footnote1,
-                color = when {
-                    officialApp -> colors.onSurfaceVariantSummary
-                    bound -> colors.error
-                    else -> colors.primary
-                },
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .then(if (officialApp) Modifier else Modifier.clickable { onManage() })
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
             )
         }
     }

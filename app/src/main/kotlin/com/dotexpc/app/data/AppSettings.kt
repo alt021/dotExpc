@@ -18,12 +18,6 @@ enum class TabIconStyle(val label: String) {
     Outline("框线"),
 }
 
-/** 拼多多取件方式：在应用内登录，或完全交给手机上的官方 App。 */
-enum class PddAccessMode(val label: String) {
-    InApp("在此应用中登录"),
-    OfficialApp("打开官方应用"),
-}
-
 /** 主页背景：纯色空白、点阵图案、等高线，或顶部静态渐变。 */
 enum class HomeBackground(val label: String) {
     Blank("空白"),
@@ -51,12 +45,6 @@ class AppSettings(context: Context) {
     var liquidTabBar by mutableStateOf(prefs.getBoolean(KEY_GLASS, false))
         private set
 
-    var pddAccessMode by mutableStateOf(
-        PddAccessMode.entries.firstOrNull { it.name == prefs.getString(KEY_PDD_ACCESS, null) }
-            ?: PddAccessMode.InApp,
-    )
-        private set
-
     var homeBackground by mutableStateOf(
         HomeBackground.entries.firstOrNull { it.name == prefs.getString(KEY_HOME_BG, null) }
             ?: HomeBackground.Gradient,
@@ -69,11 +57,35 @@ class AppSettings(context: Context) {
     var endfieldTheme by mutableStateOf(prefs.getBoolean(KEY_ENDFIELD, false))
         private set
 
-    var pddLoginNoticeAccepted by mutableStateOf(prefs.getBoolean(KEY_PDD_NOTICE, false))
+    /**
+     * 主页是否显示待取快递热力图。默认开启：老版本没有这个键，读取时缺省为 true，
+     * 所以更新覆盖安装和新装应用的设备首次都是开启状态；只有用户手动关闭才写入 false。
+     */
+    var homeHeatmapEnabled by mutableStateOf(prefs.getBoolean(KEY_HEATMAP, true))
         private set
 
     var termsAccepted by mutableStateOf(prefs.getBoolean(KEY_TERMS, false))
         private set
+
+    /** 是否已经为「身份码应用列表」权限弹过一次系统申请；拒绝后不再重复申请，仅首次使用功能时问一次。 */
+    var identityListPermissionAsked by mutableStateOf(prefs.getBoolean(KEY_IDENTITY_LIST_ASKED, false))
+        private set
+
+    fun markIdentityListPermissionAsked() {
+        if (identityListPermissionAsked) return
+        identityListPermissionAsked = true
+        prefs.edit().putBoolean(KEY_IDENTITY_LIST_ASKED, true).apply()
+    }
+
+    /** 是否已经为「读取短信」权限弹过一次系统申请；拒绝后不再自动弹窗，可到设置里手动开启。 */
+    var smsPermissionAsked by mutableStateOf(prefs.getBoolean(KEY_SMS_ASKED, false))
+        private set
+
+    fun markSmsPermissionAsked() {
+        if (smsPermissionAsked) return
+        smsPermissionAsked = true
+        prefs.edit().putBoolean(KEY_SMS_ASKED, true).apply()
+    }
 
     fun selectThemeMode(mode: ThemeMode) {
         themeMode = mode
@@ -88,11 +100,6 @@ class AppSettings(context: Context) {
     fun toggleLiquidTabBar() {
         liquidTabBar = !liquidTabBar
         prefs.edit().putBoolean(KEY_GLASS, liquidTabBar).apply()
-    }
-
-    fun selectPddAccessMode(mode: PddAccessMode) {
-        pddAccessMode = mode
-        prefs.edit().putString(KEY_PDD_ACCESS, mode.name).apply()
     }
 
     fun selectHomeBackground(style: HomeBackground) {
@@ -110,6 +117,11 @@ class AppSettings(context: Context) {
         prefs.edit().putBoolean(KEY_ENDFIELD, endfieldTheme).apply()
     }
 
+    fun toggleHomeHeatmap() {
+        homeHeatmapEnabled = !homeHeatmapEnabled
+        prefs.edit().putBoolean(KEY_HEATMAP, homeHeatmapEnabled).apply()
+    }
+
     fun acceptTerms() {
         termsAccepted = true
         prefs.edit().putBoolean(KEY_TERMS, true).apply()
@@ -120,26 +132,17 @@ class AppSettings(context: Context) {
         prefs.edit().putBoolean(KEY_TERMS, false).apply()
     }
 
-    fun acceptPddLoginNotice() {
-        pddLoginNoticeAccepted = true
-        prefs.edit().putBoolean(KEY_PDD_NOTICE, true).apply()
-    }
-
-    fun resetPddLoginNotice() {
-        pddLoginNoticeAccepted = false
-        prefs.edit().putBoolean(KEY_PDD_NOTICE, false).apply()
-    }
-
     private companion object {
         const val PREFS = "settings"
         const val KEY_THEME = "theme_mode"
         const val KEY_ICONS = "tab_icon_style"
         const val KEY_GLASS = "liquid_tab_bar"
-        const val KEY_PDD_ACCESS = "pdd_access_mode"
         const val KEY_HOME_BG = "home_background"
         const val KEY_HITOKOTO = "hitokoto_enabled"
         const val KEY_ENDFIELD = "endfield_theme"
-        const val KEY_PDD_NOTICE = "pdd_login_notice_accepted"
+        const val KEY_HEATMAP = "home_heatmap_enabled"
         const val KEY_TERMS = "terms_accepted"
+        const val KEY_IDENTITY_LIST_ASKED = "identity_list_permission_asked"
+        const val KEY_SMS_ASKED = "sms_permission_asked"
     }
 }

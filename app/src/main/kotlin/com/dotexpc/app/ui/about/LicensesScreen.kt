@@ -74,6 +74,7 @@ fun LicensesScreen(
                     .padding(horizontal = 16.dp),
             ) {
                 LicenseRow("AndroidX · Jetpack Compose", url = "https://github.com/androidx/androidx")
+                LicenseRow("AndroidX Graphics · Shapes", url = "https://github.com/androidx/androidx")
                 LicenseRow("Kotlin", url = "https://github.com/JetBrains/kotlin")
                 LicenseRow("kotlinx.coroutines", url = "https://github.com/Kotlin/kotlinx.coroutines")
                 LicenseRow("Miuix", url = "https://github.com/compose-miuix-ui/miuix")

@@ -10,20 +10,24 @@ import org.json.JSONObject
 /** 标记为已取的件保留 3 天，到期自动删除。 */
 const val PICKED_RETENTION_MS = 3L * 24 * 60 * 60 * 1000
 
-/** 一条手动导入的取件码；码、驿站、备注都按完整字符串保存，不做拆分。 */
+/** 一条取件码；码、驿站、备注都按完整字符串保存，不做拆分。 */
 data class PickupCode(
     val code: String,
     val platform: Platform,
     val note: String = "",
     val picked: Boolean = false,
     val pickedAt: Long = 0L,
+    /** 从短信自动识别时记下的取件地点（如「石家庄学院南校区菜鸟驿站」）；手动添加的为空。 */
+    val location: String = "",
+    /** 是否由短信自动识别导入（只用于展示/兼容，不参与去重）。 */
+    val fromSms: Boolean = false,
 ) {
     /** 到期自动删除的时间点；未取件的件为 0。 */
     val autoDeleteAt: Long
         get() = if (picked && pickedAt > 0L) pickedAt + PICKED_RETENTION_MS else 0L
 }
 
-/** 手动导入的取件码，只保存在本机。 */
+/** 手动添加的取件码，只保存在本机。 */
 class PickupStore(context: Context) {
 
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -35,7 +39,12 @@ class PickupStore(context: Context) {
         // 旧数据里的已取件没有时间戳，从升级那一刻起算；顺手清掉已经过期的。
         val now = System.currentTimeMillis()
         val normalized = codes.map {
-            if (it.picked && it.pickedAt <= 0L) it.copy(pickedAt = now) else it
+            var item = if (it.picked && it.pickedAt <= 0L) it.copy(pickedAt = now) else it
+            // 旧版本短信识别只填了 location、没填 note：升级后把地点补进空备注（20 字以内）。
+            if (item.fromSms && item.note.isEmpty() && item.location.isNotEmpty()) {
+                item = item.copy(note = item.location.take(MAX_NOTE_LENGTH))
+            }
+            item
         }
         val kept = normalized.filterNot { it.picked && now - it.pickedAt >= PICKED_RETENTION_MS }
         if (kept != codes) {
@@ -47,6 +56,80 @@ class PickupStore(context: Context) {
     /** 主页统计用：还没取的件数。 */
     val pendingCount: Int get() = codes.count { !it.picked }
 
+    /**
+     * 把短信里识别出的取件码导入为对应类别（默认「未分类」；按「配置自动归类」命中关键词的
+     * 条目会带上 [SmsPickupImport.Entry.platform]）：不覆盖已存在的码（按码值忽略大小写去重），
+     * 不改变用户已有的备注/已取状态；识别到的取件地点默认填入备注（最多 [MAX_NOTE_LENGTH] 字），
+     * 同时完整存进 [PickupCode.location]。
+     *
+     * @return 本次新增的条数。
+     */
+    fun importFromSms(entries: List<SmsPickupImport.Entry>): Int {
+        if (entries.isEmpty()) return 0
+        val seen = codes.mapTo(HashSet()) { it.code.lowercase() }
+        val merged = codes.toMutableList()
+        var added = 0
+        for (entry in entries) {
+            if (merged.size >= MAX_COUNT) break
+            val code = entry.code.trim()
+            if (code.isEmpty() || code.length > MAX_CODE_LENGTH) continue
+            if (!seen.add(code.lowercase())) continue
+            val location = entry.location.trim()
+            merged.add(
+                PickupCode(
+                    code = code,
+                    platform = entry.platform,
+                    // 识别到的地点默认填入备注；备注上限 20 字，完整地点仍保留在 location 字段。
+                    note = location.take(MAX_NOTE_LENGTH),
+                    location = location.take(MAX_LOCATION_LENGTH),
+                    fromSms = true,
+                ),
+            )
+            added++
+        }
+        if (added > 0) {
+            codes = merged
+            save()
+        }
+        return added
+    }
+
+    /**
+     * 已保存的取件码里还没有取件地点时，用后来识别到的地点补上
+     * （同一条短信先到、后来又有带地址的短信时，能补全先前缺的地点）：
+     * 完整地点写入 [PickupCode.location]，备注为空时也默认填入地点（截到 [MAX_NOTE_LENGTH] 字）。
+     * 已有备注（用户编辑过的）不会被覆盖；已取状态不变。
+     *
+     * @return 是否有改动。
+     */
+    fun backfillLocations(entries: List<SmsPickupImport.Entry>): Boolean {
+        if (entries.isEmpty()) return false
+        val byCode = entries.associateBy { it.code.lowercase() }
+        var changed = false
+        val updated = codes.map { item ->
+            val found = byCode[item.code.lowercase()]
+            if (item.location.isEmpty() && found != null && found.location.isNotEmpty()) {
+                changed = true
+                val location = found.location.take(MAX_LOCATION_LENGTH)
+                item.copy(
+                    location = location,
+                    note = if (item.note.isEmpty()) location.take(MAX_NOTE_LENGTH) else item.note,
+                )
+            } else if (item.note.isEmpty() && item.location.isNotEmpty()) {
+                // 旧数据里已有地点但没有备注：补上默认备注。
+                changed = true
+                item.copy(note = item.location.take(MAX_NOTE_LENGTH))
+            } else {
+                item
+            }
+        }
+        if (changed) {
+            codes = updated
+            save()
+        }
+        return changed
+    }
+
     /** 成功返回 null，失败返回给用户看的原因。 */
     fun add(rawCode: String, platform: Platform, rawNote: String): String? {
         val code = rawCode.trim()
@@ -56,23 +139,6 @@ class PickupStore(context: Context) {
             save()
             null
         }
-    }
-
-    /** 批量导入：跳过长码、重复项和超出上限的条目，返回实际新增数量。 */
-    fun addAll(newCodes: List<String>, platform: Platform): Int {
-        val additions = mutableListOf<PickupCode>()
-        for (raw in newCodes) {
-            val code = raw.trim()
-            if (code.isEmpty() || code.length > MAX_CODE_LENGTH) continue
-            if (codes.size + additions.size >= MAX_COUNT) break
-            if (additions.any { it.code.equals(code, ignoreCase = true) }) continue
-            if (codes.any { it.code.equals(code, ignoreCase = true) }) continue
-            additions += PickupCode(code = code, platform = platform)
-        }
-        if (additions.isEmpty()) return 0
-        codes = codes + additions
-        save()
-        return additions.size
     }
 
     /** 编辑后保留原来的已取/未取状态。 */
@@ -121,7 +187,7 @@ class PickupStore(context: Context) {
         code.isEmpty() -> "请输入取件码"
         code.length > MAX_CODE_LENGTH -> "取件码过长"
         note.length > MAX_NOTE_LENGTH -> "备注最多 $MAX_NOTE_LENGTH 个字"
-        codes.any { it != self && it.code.equals(code, ignoreCase = true) } -> "这个取件码已经导入过了"
+        codes.any { it != self && it.code.equals(code, ignoreCase = true) } -> "这个取件码已经添加过了"
         self == null && codes.size >= MAX_COUNT -> "最多保存 $MAX_COUNT 个取件码"
         else -> null
     }
@@ -142,6 +208,8 @@ class PickupStore(context: Context) {
                                 note = item.optString("note").trim().take(MAX_NOTE_LENGTH),
                                 picked = item.optBoolean("picked", false),
                                 pickedAt = item.optLong("picked_at", 0L),
+                                location = item.optString("location").trim().take(MAX_LOCATION_LENGTH),
+                                fromSms = item.optBoolean("from_sms", false),
                             ),
                         )
                     }
@@ -168,6 +236,8 @@ class PickupStore(context: Context) {
                     put("note", item.note)
                     put("picked", item.picked)
                     put("picked_at", item.pickedAt)
+                    put("location", item.location)
+                    put("from_sms", item.fromSms)
                 },
             )
         }
@@ -179,6 +249,8 @@ class PickupStore(context: Context) {
         const val KEY = "codes"
         const val MAX_COUNT = 50
         const val MAX_CODE_LENGTH = 24
-        const val MAX_NOTE_LENGTH = 10
+        /** 备注最多 20 字；短信识别出的取件地点会默认填入备注。 */
+        const val MAX_NOTE_LENGTH = 20
+        const val MAX_LOCATION_LENGTH = 30
     }
 }

@@ -4,13 +4,11 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,12 +30,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,7 +53,10 @@ import androidx.compose.ui.unit.dp
 import com.dotexpc.app.data.PickupCode
 import com.dotexpc.app.data.PickupStore
 import com.dotexpc.app.data.Platform
+import com.dotexpc.app.data.SmsPickup
+import com.dotexpc.app.data.syncSmsPickups
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.dotexpc.app.ui.component.AppButton
 import com.dotexpc.app.ui.component.AppButtonKind
 import com.dotexpc.app.ui.component.AppBottomSheet
@@ -83,12 +84,10 @@ import top.yukonga.miuix.kmp.basic.TextFieldDefaults
 import top.yukonga.miuix.kmp.overlay.OverlayListPopup
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-/** 取件码页：手动导入、本机保存，不依赖任何平台接口。 */
+/** 取件码页：手动添加、本机保存，不依赖任何平台接口。 */
 @Composable
 fun PickupScreen(
     pickups: PickupStore,
-    addMenu: PickupAddMenuState,
-    onOpenImport: (Platform) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -107,6 +106,37 @@ fun PickupScreen(
     var showPlatformMenu by remember { mutableStateOf(false) }
     val platformTapX = remember { mutableFloatStateOf(0f) }
     val platformAnchor = remember { ClickAnchoredPositionProvider(platformTapX) }
+
+    // 右上角加号的 popup：手动添加 / 识别短信。
+    var showAddMenu by remember { mutableStateOf(false) }
+    val addTapX = remember { mutableFloatStateOf(0f) }
+    val addAnchor = remember { ClickAnchoredPositionProvider(addTapX) }
+    val scope = rememberCoroutineScope()
+    var smsBusy by remember { mutableStateOf(false) }
+    // 识别短信：已授权则立即读最近 7 天短信并导入「未分类」；未授权先申请一次 READ_SMS。
+    fun runSmsSync() {
+        if (smsBusy) return
+        scope.launch {
+            smsBusy = true
+            val result = runCatching { syncSmsPickups(context, pickups) }.getOrNull()
+            smsBusy = false
+            val message = when {
+                result == null -> "读取短信失败"
+                result.skipped > 0 -> "已读取最近 7 天短信，新识别 ${result.added} 个取件码，跳过 ${result.skipped} 条已导入过的短信"
+                else -> "已读取最近 7 天短信，新识别 ${result.added} 个取件码"
+            }
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+    val smsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            runSmsSync()
+        } else {
+            Toast.makeText(context, "未授权读取短信，无法识别取件码", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     // 删除确认：勾过「本次打开不再提醒」后只在本进程内直接删除，不写盘。
     var pendingDelete by remember { mutableStateOf<PickupCode?>(null) }
@@ -172,15 +202,56 @@ fun PickupScreen(
         pendingDelete = null
     }
 
-    // 手动添加走取件码页自己的编辑器，入口借给主页面层的悬浮按钮。
-    SideEffect { addMenu.openManualAdd = { openEditor(null, Platform.TAOBAO) } }
-
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             AppTopBar(
                 title = "取件码",
                 en = "PICKUPS",
                 scrollBehavior = scrollBehavior,
+                // 标题栏右侧的加号：弹出 popup，提供「手动添加」和「识别短信」两个选项。
+                actions = {
+                    Box(Modifier.trackPressX(addTapX)) {
+                        IconButton(onClick = { showAddMenu = true }) {
+                            Icon(
+                                imageVector = AppIcons.Add,
+                                contentDescription = "添加取件码",
+                                tint = if (endfield) ef.ink else colors.onSurface,
+                            )
+                        }
+                        OverlayListPopup(
+                            show = showAddMenu,
+                            popupPositionProvider = addAnchor,
+                            onDismissRequest = { showAddMenu = false },
+                        ) {
+                            ListPopupColumn {
+                                DropdownImpl(
+                                    text = "手动添加",
+                                    optionSize = 2,
+                                    isSelected = false,
+                                    index = 0,
+                                    onSelectedIndexChange = {
+                                        showAddMenu = false
+                                        openEditor(null, Platform.TAOBAO)
+                                    },
+                                )
+                                DropdownImpl(
+                                    text = if (smsBusy) "识别短信…" else "识别短信",
+                                    optionSize = 2,
+                                    isSelected = false,
+                                    index = 1,
+                                    onSelectedIndexChange = {
+                                        showAddMenu = false
+                                        if (SmsPickup.hasPermission(context)) {
+                                            runSmsSync()
+                                        } else {
+                                            smsLauncher.launch(SmsPickup.PERMISSION)
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                },
             )
 
             if (pickups.codes.isEmpty()) {
@@ -192,7 +263,7 @@ fun PickupScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "还没有取件码\n点右下角的加号添加",
+                        text = "还没有取件码\n点右上角的加号添加",
                         style = MiuixTheme.textStyles.footnote1,
                         color = colors.onSurfaceVariantSummary,
                         textAlign = TextAlign.Center,
@@ -204,7 +275,7 @@ fun PickupScreen(
                         .fillMaxWidth()
                         .weight(1f)
                         .appScrollBehavior(scrollBehavior),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 200.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 200.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Platform.entries.forEach { platform ->
@@ -228,22 +299,8 @@ fun PickupScreen(
             }
         }
 
-        AnimatedVisibility(
-            visible = addMenu.expanded,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) { addMenu.expanded = false },
-            )
-        }
     }
+
 
     AppBottomSheet(
         show = showEditor,
@@ -412,6 +469,10 @@ fun PickupScreen(
     }
 }
 
+/**
+ * 取件码页的分组标题行：「平台名 + 数量」在左，保持原有字号（Miuix body2 / Medium），
+ * 不再带任何身份码入口（身份码只从底栏右侧的快捷入口打开）。
+ */
 @Composable
 private fun PlatformHeader(platform: Platform, count: Int) {
     val colors = MiuixTheme.colorScheme
@@ -436,7 +497,6 @@ private fun PlatformHeader(platform: Platform, count: Int) {
         )
     }
 }
-
 @Composable
 private fun PickupRow(
     item: PickupCode,
@@ -475,6 +535,17 @@ private fun PickupRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                // 短信识别出的取件地点已默认填入备注（备注上限 20 字，超长会截断）；
+                // 用户改过备注后，完整地点仍在下方单独一行显示，避免与备注重复。
+                if (item.location.isNotEmpty() && item.note != item.location.take(NOTE_LIMIT)) {
+                    Text(
+                        text = item.location,
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = colors.onSurfaceVariantSummary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 if (item.autoDeleteAt > 0L) {
                     Text(
                         text = remainingLabel(item.autoDeleteAt - now),
@@ -524,4 +595,4 @@ private fun remainingLabel(remaining: Long): String {
 }
 
 private const val CODE_LIMIT = 24
-private const val NOTE_LIMIT = 10
+private const val NOTE_LIMIT = 20
