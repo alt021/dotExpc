@@ -22,8 +22,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.dotexpc.app.data.AppSettings
+import com.dotexpc.app.data.AutoClassifyStore
+import com.dotexpc.app.data.ClassifyMode
 import com.dotexpc.app.data.HitokotoStore
 import com.dotexpc.app.data.HomeBackground
+import com.dotexpc.app.data.PickupStore
 import com.dotexpc.app.data.TabIconStyle
 import com.dotexpc.app.data.ThemeMode
 import com.dotexpc.app.ui.component.AppButton
@@ -51,6 +54,9 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 fun OptionsScreen(
     settings: AppSettings,
+    pickups: PickupStore,
+    /** 与取件码页 / 归类页共用的归类配置（分类模式、两套关键词）。 */
+    classifyStore: AutoClassifyStore,
     hitokoto: HitokotoStore,
     onOpenAbout: () -> Unit,
     onOpenLicenses: () -> Unit,
@@ -63,13 +69,23 @@ fun OptionsScreen(
     var showIconMenu by remember { mutableStateOf(false) }
     var showBackgroundMenu by remember { mutableStateOf(false) }
     var showRefreshHitokoto by remember { mutableStateOf(false) }
+    var showModeMenu by remember { mutableStateOf(false) }
     val themeTapX = remember { mutableFloatStateOf(0f) }
     val iconTapX = remember { mutableFloatStateOf(0f) }
     val backgroundTapX = remember { mutableFloatStateOf(0f) }
     val themeAnchor = remember { ClickAnchoredPositionProvider(themeTapX) }
     val iconAnchor = remember { ClickAnchoredPositionProvider(iconTapX) }
     val backgroundAnchor = remember { ClickAnchoredPositionProvider(backgroundTapX) }
+    val modeTapX = remember { mutableFloatStateOf(0f) }
+    val modeAnchor = remember { ClickAnchoredPositionProvider(modeTapX) }
     val glassLocked = settings.endfieldTheme
+    // Android 13 以下系统不支持液态玻璃：强制关闭并置灰开关，副文本提示需要 Android 13+。
+    val glassSdkUnsupported = !AppSettings.isLiquidGlassSupportedSdk
+    val glassDisabled = glassLocked || glassSdkUnsupported
+    // 隐藏主页启用时：热力图和主页一言都不可用——置灰并保留各自的开关状态与副文本提示。
+    val homeFeatureLocked = settings.hideHomeEnabled
+    // 设置页各行的图标跟随「应用内图标样式」：填充 / 框线两套都从 AppIcons 取。
+    val filledIcons = settings.tabIconStyle == TabIconStyle.Filled
     val scope = rememberCoroutineScope()
     Column(modifier = modifier.fillMaxSize()) {
         AppTopBar(
@@ -101,7 +117,7 @@ fun OptionsScreen(
                     OptionRow(
                         title = "主题",
                         summary = settings.themeMode.label,
-                        icon = AppIcons.Theme,
+                        icon = if (filledIcons) AppIcons.ThemeFilled else AppIcons.ThemeOutline,
                         onClick = { showThemeMenu = true },
                     )
                     OverlayListPopup(
@@ -134,11 +150,7 @@ fun OptionsScreen(
                     OptionRow(
                         title = "应用内图标样式",
                         summary = settings.tabIconStyle.label,
-                        icon = if (settings.tabIconStyle == TabIconStyle.Filled) {
-                            AppIcons.StyleFilled
-                        } else {
-                            AppIcons.StyleOutline
-                        },
+                        icon = if (filledIcons) AppIcons.StyleFilled else AppIcons.StyleOutline,
                         onClick = { showIconMenu = true },
                     )
                     OverlayListPopup(
@@ -171,11 +183,7 @@ fun OptionsScreen(
                     OptionRow(
                         title = "主页背景",
                         summary = settings.homeBackground.label,
-                        icon = if (settings.tabIconStyle == TabIconStyle.Filled) {
-                            AppIcons.BackgroundFilled
-                        } else {
-                            AppIcons.BackgroundOutline
-                        },
+                        icon = if (filledIcons) AppIcons.BackgroundFilled else AppIcons.BackgroundOutline,
                         onClick = { showBackgroundMenu = true },
                     )
                     OverlayListPopup(
@@ -202,25 +210,37 @@ fun OptionsScreen(
 
                 OptionRow(
                     title = "显示热力图",
-                    summary = "在首页显示待取快递热力图",
-                    icon = AppIcons.Heatmap,
+                    summary = if (homeFeatureLocked) "隐藏主页时不可用" else "在首页显示待取快递热力图",
+                    icon = if (filledIcons) AppIcons.HeatmapFilled else AppIcons.HeatmapOutline,
+                    enabled = !homeFeatureLocked,
                     trailing = {
                         AppSwitch(
                             checked = settings.homeHeatmapEnabled,
                             onCheckedChange = { settings.toggleHomeHeatmap() },
+                            enabled = !homeFeatureLocked,
                         )
                     },
-                    onClick = { settings.toggleHomeHeatmap() },
+                    onClick = if (homeFeatureLocked) null else ({ settings.toggleHomeHeatmap() }),
+                )
+
+                OptionRow(
+                    title = "隐藏主页",
+                    summary = "隐藏主页，取件码页成为主页",
+                    icon = if (filledIcons) AppIcons.HideHomeFilled else AppIcons.HideHomeOutline,
+                    trailing = {
+                        AppSwitch(
+                            checked = settings.hideHomeEnabled,
+                            onCheckedChange = { settings.toggleHideHome() },
+                        )
+                    },
+                    onClick = { settings.toggleHideHome() },
                 )
 
                 OptionRow(
                     title = "主页一言",
-                    summary = "在主页显示每日一言",
-                    icon = if (settings.tabIconStyle == TabIconStyle.Filled) {
-                        AppIcons.QuoteFilled
-                    } else {
-                        AppIcons.QuoteOutline
-                    },
+                    summary = if (homeFeatureLocked) "隐藏主页时不可用" else "在主页显示每日一言",
+                    icon = if (filledIcons) AppIcons.QuoteFilled else AppIcons.QuoteOutline,
+                    enabled = !homeFeatureLocked,
                     trailing = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(
@@ -228,52 +248,95 @@ fun OptionsScreen(
                                 modifier = Modifier.padding(end = 10.dp),
                                 minWidth = 36.dp,
                                 minHeight = 36.dp,
+                                enabled = !homeFeatureLocked,
                             ) {
                                 Icon(
                                     imageVector = AppIcons.Refresh,
                                     contentDescription = "刷新一言",
-                                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    tint = if (homeFeatureLocked) {
+                                        MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.38f)
+                                    } else {
+                                        MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    },
                                 )
                             }
                             AppSwitch(
                                 checked = settings.hitokotoEnabled,
                                 onCheckedChange = { settings.toggleHitokoto() },
+                                enabled = !homeFeatureLocked,
                             )
                         }
                     },
-                    onClick = { settings.toggleHitokoto() },
+                    onClick = if (homeFeatureLocked) null else ({ settings.toggleHitokoto() }),
                 )
 
                 OptionRow(
                     title = "液态玻璃底栏",
-                    summary = if (glassLocked) {
-                        "无法与终末地主题同时使用"
-                    } else {
-                        "启用类似 iOS 的液态玻璃底栏"
+                    summary = when {
+                        glassSdkUnsupported -> "需要Android 13+"
+                        glassLocked -> "无法与终末地主题同时使用"
+                        else -> "启用类似 iOS 的液态玻璃底栏"
                     },
-                    icon = AppIcons.LiquidGlass,
+                    icon = if (filledIcons) AppIcons.LiquidGlassFilled else AppIcons.LiquidGlassOutline,
+                    enabled = !glassDisabled,
                     trailing = {
                         // 终末地底栏是平面细线风格，玻璃会把它糊掉：只把开关置灰。
                         AppSwitch(
-                            checked = settings.liquidTabBar && !glassLocked,
+                            checked = settings.liquidTabBar && !glassDisabled,
                             onCheckedChange = { settings.toggleLiquidTabBar() },
-                            enabled = !glassLocked,
+                            enabled = !glassDisabled,
                         )
                     },
-                    onClick = if (glassLocked) null else ({ settings.toggleLiquidTabBar() }),
+                    onClick = if (glassDisabled) null else ({ settings.toggleLiquidTabBar() }),
                 )
             }
 
-            AppSectionTitle("短信")
+            AppSectionTitle("归类")
             AppCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
             ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .trackPressX(modeTapX),
+                ) {
+                    OptionRow(
+                        title = "分类模式",
+                        summary = classifyStore.mode.label,
+                        icon = if (filledIcons) AppIcons.CategoryFilled else AppIcons.CategoryOutline,
+                        onClick = { showModeMenu = true },
+                    )
+                    OverlayListPopup(
+                        show = showModeMenu,
+                        popupPositionProvider = modeAnchor,
+                        onDismissRequest = { showModeMenu = false },
+                    ) {
+                        ListPopupColumn {
+                            ClassifyMode.entries.forEachIndexed { index, mode ->
+                                DropdownImpl(
+                                    text = mode.label,
+                                    optionSize = ClassifyMode.entries.size,
+                                    isSelected = mode == classifyStore.mode,
+                                    index = index,
+                                    onSelectedIndexChange = {
+                                        showModeMenu = false
+                                        if (mode != classifyStore.mode) {
+                                            classifyStore.selectMode(mode)
+                                            // 切换分类模式后立即按新模式的设置重新分类一次（现有分类会被覆盖）。
+                                            pickups.reclassify(classifyStore.snapshot())
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
                 OptionRow(
-                    title = "配置自动归类",
-                    summary = "自动归类关键词设置",
-                    icon = AppIcons.Sms,
+                    title = "自动归类设置",
+                    summary = "配置自动归类关键词",
+                    icon = if (filledIcons) AppIcons.SmsFilled else AppIcons.SmsOutline,
                     onClick = onOpenAutoClassify,
                 )
             }
@@ -286,16 +349,12 @@ fun OptionsScreen(
             ) {
                 OptionRow(
                     title = "关于此应用",
-                    icon = if (settings.tabIconStyle == TabIconStyle.Filled) {
-                        AppIcons.AboutFilled
-                    } else {
-                        AppIcons.AboutOutline
-                    },
+                    icon = if (filledIcons) AppIcons.AboutFilled else AppIcons.AboutOutline,
                     onClick = onOpenAbout,
                 )
                 OptionRow(
                     title = "开放源代码许可",
-                    icon = AppIcons.License,
+                    icon = if (filledIcons) AppIcons.LicenseFilled else AppIcons.LicenseOutline,
                     onClick = onOpenLicenses,
                 )
             }
@@ -337,15 +396,21 @@ private fun OptionRow(
     summary: String? = null,
     trailing: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
+    enabled: Boolean = true,
 ) {
     BasicComponent(
         title = title,
         summary = summary,
+        enabled = enabled,
         startAction = {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = MiuixTheme.colorScheme.onSurface,
+                tint = if (enabled) {
+                    MiuixTheme.colorScheme.onSurface
+                } else {
+                    MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.38f)
+                },
                 modifier = Modifier.padding(end = 8.dp),
             )
         },

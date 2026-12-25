@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
@@ -343,25 +344,35 @@ private fun measuredWidth(text: String, measurer: TextMeasurer, style: TextStyle
         softWrap = false,
     ).size.width.toFloat()
 
-/** 顶部静态渐变：主色极淡地铺在顶部，向下淡出，不做任何动画。终末地改用墨色，浓度更低。 */
+/**
+ * 顶部静态渐变：极淡地铺在顶部，向下淡出，不做任何动画。
+ * 普通主题浅色模式用主题主色的蓝色渐变；深色模式改用白色渐变（深色底上更干净）。
+ * 终末地改用墨色，浓度更低。
+ */
 @Composable
 private fun HomeGradient(modifier: Modifier = Modifier) {
     val colors = MiuixTheme.colorScheme
     val dark = colors.background.luminance() < 0.5f
+    val endfield = LocalEndfield.current
     // 终末地主色就是墨色，按同样的方式铺一层，只是压到平面皮肤能接受的程度。
     val alpha = when {
-        LocalEndfield.current -> if (dark) 0.08f else 0.06f
+        endfield -> if (dark) 0.08f else 0.06f
         dark -> 0.16f
         else -> 0.18f
     }
-    val top = colors.primary.copy(alpha = alpha)
+    // 普通主题：浅色保持主题主色（蓝色）渐变，深色改用白色渐变；终末地仍用墨色。
+    val top = when {
+        endfield -> colors.primary
+        dark -> Color.White
+        else -> colors.primary
+    }.copy(alpha = alpha)
     Box(
         modifier = modifier
             .fillMaxWidth()
             .fillMaxHeight(0.46f)
             .background(
                 Brush.verticalGradient(
-                    listOf(top, colors.primary.copy(alpha = 0f)),
+                    listOf(top, top.copy(alpha = 0f)),
                 ),
             ),
     )

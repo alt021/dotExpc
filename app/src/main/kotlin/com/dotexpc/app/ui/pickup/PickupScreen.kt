@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -50,6 +51,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.dotexpc.app.data.AutoClassifyStore
+import com.dotexpc.app.data.ClassifySnapshot
+import com.dotexpc.app.data.PickupCategory
 import com.dotexpc.app.data.PickupCode
 import com.dotexpc.app.data.PickupStore
 import com.dotexpc.app.data.Platform
@@ -88,6 +92,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 fun PickupScreen(
     pickups: PickupStore,
+    /** 与设置页 / 归类页共用的归类配置（分类模式、两套关键词）。 */
+    classifyStore: AutoClassifyStore,
     modifier: Modifier = Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -100,12 +106,16 @@ fun PickupScreen(
     var showEditor by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<PickupCode?>(null) }
     var draftCode by remember { mutableStateOf("") }
-    var draftPlatform by remember { mutableStateOf(Platform.TAOBAO) }
+    // 下拉框选中的分类 id（出库模式为平台 id；地点模式为 location:<小写关键词>；未分类为 unclassified）。
+    var draftCategoryId by remember { mutableStateOf(Platform.TAOBAO.id) }
     var draftNote by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var showPlatformMenu by remember { mutableStateOf(false) }
     val platformTapX = remember { mutableFloatStateOf(0f) }
     val platformAnchor = remember { ClickAnchoredPositionProvider(platformTapX) }
+    // 当前分类模式与关键词（归类页的配置）。分类模式变化或关键词增删时，这里的类别列表随之变化。
+    val classifySnapshot = classifyStore.snapshot()
+    var showTidyConfirm by remember { mutableStateOf(false) }
 
     // 右上角加号的 popup：手动添加 / 识别短信。
     var showAddMenu by remember { mutableStateOf(false) }
@@ -153,10 +163,10 @@ fun PickupScreen(
         }
     }
 
-    fun openEditor(target: PickupCode?, platform: Platform) {
+    fun openEditor(target: PickupCode?, defaultCategoryId: String) {
         editing = target
         draftCode = target?.code ?: ""
-        draftPlatform = target?.platform ?: platform
+        draftCategoryId = target?.category ?: defaultCategoryId
         draftNote = target?.note ?: ""
         error = null
         showEditor = true
@@ -173,9 +183,9 @@ fun PickupScreen(
     fun save() {
         val target = editing
         error = if (target == null) {
-            pickups.add(draftCode, draftPlatform, draftNote)
+            pickups.add(draftCode, draftCategoryId, draftNote)
         } else {
-            pickups.update(target, draftCode, draftPlatform, draftNote)
+            pickups.update(target, draftCode, draftCategoryId, draftNote)
         }
         if (error == null) closeEditor()
     }
@@ -208,12 +218,23 @@ fun PickupScreen(
                 title = "取件码",
                 en = "PICKUPS",
                 scrollBehavior = scrollBehavior,
-                // 标题栏右侧的加号：弹出 popup，提供「手动添加」和「识别短信」两个选项。
+                // 标题栏右侧：加号左边是「整理」按钮（按当前归类设置重新分类全部取件码），
+                // 加号弹出 popup，提供「手动添加」和「识别短信」两个选项。
                 actions = {
+                    // 与设置里「分类模式」同一颗图标（Category），示意按分类设置整理。
+                    IconButton(onClick = { showTidyConfirm = true }) {
+                        Icon(
+                            imageVector = AppIcons.CategoryFilled,
+                            modifier = Modifier.size(24.dp),
+                            contentDescription = "整理取件码",
+                            tint = if (endfield) ef.ink else colors.onSurface,
+                        )
+                    }
                     Box(Modifier.trackPressX(addTapX)) {
                         IconButton(onClick = { showAddMenu = true }) {
                             Icon(
                                 imageVector = AppIcons.Add,
+                                modifier = Modifier.size(24.dp),
                                 contentDescription = "添加取件码",
                                 tint = if (endfield) ef.ink else colors.onSurface,
                             )
@@ -231,7 +252,7 @@ fun PickupScreen(
                                     index = 0,
                                     onSelectedIndexChange = {
                                         showAddMenu = false
-                                        openEditor(null, Platform.TAOBAO)
+                                        openEditor(null, classifySnapshot.defaultCategoryId)
                                     },
                                 )
                                 DropdownImpl(
@@ -278,18 +299,29 @@ fun PickupScreen(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 200.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Platform.entries.forEach { platform ->
-                        val group = pickups.codes.filter { it.platform == platform }
+                    // 分组顺序：当前分类模式下的类别（出库方式：四个平台；地点：用户关键词）在前，
+                    // 「未分类」始终最后；若某条取件码的分类已不在当前配置里（比如关键词被删了），
+                    // 也给它一个分组，保证任何取件码都不会被藏起来。
+                    val configured = classifySnapshot.allCategories
+                    val configuredIds = configured.mapTo(HashSet()) { it.id }
+                    val leftovers = pickups.codes
+                        .map { it.category }
+                        .distinct()
+                        .filter { it !in configuredIds }
+                        .map { PickupCategory(it, categoryTitle(classifySnapshot, it)) }
+                    (configured + leftovers).forEach { category ->
+                        val group = pickups.codes.filter { it.category == category.id }
                         if (group.isEmpty()) return@forEach
-                        item(key = "header-${platform.id}") {
-                            PlatformHeader(platform = platform, count = group.size)
+                        item(key = "header-${category.id}") {
+                            PlatformHeader(title = category.title, count = group.size)
                         }
                         items(group, key = { it.code }) { item ->
                             PickupRow(
                                 item = item,
                                 now = now,
+                                categoryTitle = categoryTitle(classifySnapshot, item.category),
                                 onCopy = { copy(item.code) },
-                                onEdit = { openEditor(item, item.platform) },
+                                onEdit = { openEditor(item, item.category) },
                                 onTogglePicked = { pickups.togglePicked(item) },
                                 onDelete = { requestDelete(item) },
                             )
@@ -323,7 +355,7 @@ fun PickupScreen(
                         error = null
                     }
                 },
-                label = "取件码，如 8-3-2048",
+                label = "取件码，如 8-3-2048 或 010953",
                 singleLine = true,
                 cornerRadius = if (endfield) 0.dp else TextFieldDefaults.CornerRadius,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
@@ -348,7 +380,7 @@ fun PickupScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = draftPlatform.title,
+                        text = categoryTitle(classifySnapshot, draftCategoryId),
                         style = MiuixTheme.textStyles.main,
                     )
                     Spacer(Modifier.weight(1f))
@@ -360,14 +392,16 @@ fun PickupScreen(
                     onDismissRequest = { showPlatformMenu = false },
                 ) {
                     ListPopupColumn {
-                        Platform.entries.forEachIndexed { index, platform ->
+                        // 出库方式模式：淘宝 / 拼多多 / 京东 / 抖音 / 未分类；
+                        // 存放地点模式：用户配置的每个关键词各一个类别 + 未分类。
+                        classifySnapshot.allCategories.forEachIndexed { index, category ->
                             DropdownImpl(
-                                text = platform.title,
-                                optionSize = Platform.entries.size,
-                                isSelected = platform == draftPlatform,
+                                text = category.title,
+                                optionSize = classifySnapshot.allCategories.size,
+                                isSelected = category.id == draftCategoryId,
                                 index = index,
                                 onSelectedIndexChange = { selected ->
-                                    draftPlatform = Platform.entries[selected]
+                                    draftCategoryId = classifySnapshot.allCategories[selected].id
                                     showPlatformMenu = false
                                 },
                             )
@@ -467,14 +501,56 @@ fun PickupScreen(
             }
         }
     }
+
+    // 整理确认：按下确定直接按当前分类模式的关键词重新分类全部取件码（现有分类会被覆盖）。
+    AppDialog(
+        show = showTidyConfirm,
+        title = "确认整理取件码？",
+        summary = "将按照自动分类设置整理取件码，现有分类信息将会丢失",
+        onDismissRequest = { showTidyConfirm = false },
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            AppButton(
+                label = "取消",
+                onClick = { showTidyConfirm = false },
+                modifier = Modifier.weight(1f),
+            )
+            AppButton(
+                label = "确定",
+                onClick = {
+                    showTidyConfirm = false
+                    pickups.reclassify(classifyStore.snapshot())
+                },
+                modifier = Modifier.weight(1f),
+                kind = AppButtonKind.Primary,
+            )
+        }
+    }
 }
 
 /**
- * 取件码页的分组标题行：「平台名 + 数量」在左，保持原有字号（Miuix body2 / Medium），
+ * 取件码分类 id 的展示名：当前配置里有的类别用它的标题（地点类别保留用户原始写法）；
+ * 已从配置里消失的旧类别按 id 推出一个名字兜底。
+ */
+private fun categoryTitle(snapshot: ClassifySnapshot, categoryId: String): String {
+    snapshot.allCategories.firstOrNull { it.id == categoryId }?.let { return it.title }
+    if (categoryId == PickupCategory.ID_UNCLASSIFIED) return PickupCategory.Unclassified.title
+    if (PickupCategory.isLocationId(categoryId)) {
+        return categoryId.removePrefix(PickupCategory.LOCATION_PREFIX)
+    }
+    return Platform.fromId(categoryId)?.title ?: categoryId
+}
+
+/**
+ * 取件码页的分组标题行：「类别名 + 数量」在左，保持原有字号（Miuix body2 / Medium），
  * 不再带任何身份码入口（身份码只从底栏右侧的快捷入口打开）。
+ * 类别名在出库方式模式下是平台名，在存放地点模式下是用户配置的地点关键词。
  */
 @Composable
-private fun PlatformHeader(platform: Platform, count: Int) {
+private fun PlatformHeader(title: String, count: Int) {
     val colors = MiuixTheme.colorScheme
 
     Row(
@@ -484,7 +560,7 @@ private fun PlatformHeader(platform: Platform, count: Int) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = platform.title,
+            text = title,
             style = MiuixTheme.textStyles.body2,
             fontWeight = FontWeight.Medium,
             color = colors.onSurfaceVariantSummary,
@@ -501,6 +577,7 @@ private fun PlatformHeader(platform: Platform, count: Int) {
 private fun PickupRow(
     item: PickupCode,
     now: Long,
+    categoryTitle: String,
     onCopy: () -> Unit,
     onEdit: () -> Unit,
     onTogglePicked: () -> Unit,
@@ -529,7 +606,7 @@ private fun PickupRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (item.note.isEmpty()) item.platform.title else "${item.platform.title} | ${item.note}",
+                    text = if (item.note.isEmpty()) categoryTitle else "$categoryTitle | ${item.note}",
                     style = MiuixTheme.textStyles.footnote2,
                     color = colors.onSurfaceVariantSummary,
                     maxLines = 1,

@@ -36,6 +36,11 @@ import top.yukonga.miuix.kmp.basic.Text
  * 终末地底栏：白底 + 顶边细线，每格是「英文小字 + 中文」。
  * 当前项是一整块右下切角的信号黄，上面压墨色字；切换直接硬切，不做过渡动画。
  * 传入 action 时，右侧留出一格宽度放独立动作（身份码快捷入口按钮），标签区相应左移。
+ *
+ * [customMiddleTab]（「隐藏主页」模式重制）：样式与默认完全一致，三格变成
+ * 「取件码 / 第二个自定义选项 / 选项」——中间格不画默认英文中文文字、不会被选中，
+ * 由调用方把展开 / 收起托盘的按钮 [middleAction] 画在中间格上（外观自定义，本例是终末地切角方块）；
+ * 右侧不再留独立动作格。取件码 / 选项两个标签照常可点击、切换到信号黄高亮格。
  */
 @Composable
 fun EndfieldTabBar(
@@ -43,6 +48,8 @@ fun EndfieldTabBar(
     onSelect: (AppTab) -> Unit,
     modifier: Modifier = Modifier,
     action: (@Composable () -> Unit)? = null,
+    customMiddleTab: Boolean = false,
+    middleAction: (@Composable () -> Unit)? = null,
 ) {
     val c = LocalEfColors.current
     Row(
@@ -67,7 +74,26 @@ fun EndfieldTabBar(
                 .height(52.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AppTab.entries.forEach { tab ->
+            val tabs: List<AppTab?> = if (customMiddleTab) {
+                listOf(AppTab.PICKUP, null, AppTab.OPTIONS)
+            } else {
+                AppTab.entries
+            }
+            tabs.forEach { tab ->
+                if (tab == null) {
+                    // 第二个自定义选项（展开 / 收起托盘的按钮）：占一格宽度、不画默认英文中文文字、
+                    // 不挂 selectable 所以不会被选中 / 被拖动激活；按钮外观和点击由 middleAction 自己提供。
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 3.dp)
+                            .height(52.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        middleAction?.invoke()
+                    }
+                    return@forEach
+                }
                 val current = tab == selected
                 Column(
                     modifier = Modifier
@@ -76,6 +102,7 @@ fun EndfieldTabBar(
                         .height(52.dp)
                         .clip(CutCornerShape(bottomEnd = Ef.cutSmall))
                         .background(if (current) c.signal else Color.Transparent)
+                        // 取件码 / 选项两个真实标签照常可点击切换（隐藏主页模式下也是）。
                         .selectable(
                             selected = current,
                             interactionSource = remember { MutableInteractionSource() },
@@ -104,7 +131,7 @@ fun EndfieldTabBar(
                 }
             }
         }
-        if (action != null) {
+        if (!customMiddleTab && action != null) {
             // 右侧动作占一格（52dp）宽，标签区让位后底栏整体左移。
             Spacer(Modifier.width(12.dp))
             Box(

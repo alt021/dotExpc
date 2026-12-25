@@ -1,5 +1,6 @@
 package com.dotexpc.app.data
 
+import android.os.Build
 import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,7 +43,9 @@ class AppSettings(context: Context) {
     )
         private set
 
-    var liquidTabBar by mutableStateOf(prefs.getBoolean(KEY_GLASS, false))
+    var liquidTabBar by mutableStateOf(
+        prefs.getBoolean(KEY_GLASS, false) && isLiquidGlassSupportedSdk,
+    )
         private set
 
     var homeBackground by mutableStateOf(
@@ -65,6 +68,13 @@ class AppSettings(context: Context) {
         private set
 
     var termsAccepted by mutableStateOf(prefs.getBoolean(KEY_TERMS, false))
+        private set
+
+    /**
+     * 隐藏主页：启用后主页不再显示，取件码页成为主页，底栏换成
+     * 「取件码 / 身份码按钮 / 选项」的居中布局。默认关闭，保持原有三标签底栏。
+     */
+    var hideHomeEnabled by mutableStateOf(prefs.getBoolean(KEY_HIDE_HOME, false))
         private set
 
     /** 是否已经为「身份码应用列表」权限弹过一次系统申请；拒绝后不再重复申请，仅首次使用功能时问一次。 */
@@ -98,6 +108,12 @@ class AppSettings(context: Context) {
     }
 
     fun toggleLiquidTabBar() {
+        if (!isLiquidGlassSupportedSdk) {
+            // Android 13 以下强制关闭液态玻璃底栏（开关不可开启，同时把持久化偏好也清为 false）。
+            liquidTabBar = false
+            prefs.edit().putBoolean(KEY_GLASS, false).apply()
+            return
+        }
         liquidTabBar = !liquidTabBar
         prefs.edit().putBoolean(KEY_GLASS, liquidTabBar).apply()
     }
@@ -122,6 +138,11 @@ class AppSettings(context: Context) {
         prefs.edit().putBoolean(KEY_HEATMAP, homeHeatmapEnabled).apply()
     }
 
+    fun toggleHideHome() {
+        hideHomeEnabled = !hideHomeEnabled
+        prefs.edit().putBoolean(KEY_HIDE_HOME, hideHomeEnabled).apply()
+    }
+
     fun acceptTerms() {
         termsAccepted = true
         prefs.edit().putBoolean(KEY_TERMS, true).apply()
@@ -132,17 +153,23 @@ class AppSettings(context: Context) {
         prefs.edit().putBoolean(KEY_TERMS, false).apply()
     }
 
-    private companion object {
-        const val PREFS = "settings"
-        const val KEY_THEME = "theme_mode"
-        const val KEY_ICONS = "tab_icon_style"
-        const val KEY_GLASS = "liquid_tab_bar"
-        const val KEY_HOME_BG = "home_background"
-        const val KEY_HITOKOTO = "hitokoto_enabled"
-        const val KEY_ENDFIELD = "endfield_theme"
-        const val KEY_HEATMAP = "home_heatmap_enabled"
-        const val KEY_TERMS = "terms_accepted"
-        const val KEY_IDENTITY_LIST_ASKED = "identity_list_permission_asked"
-        const val KEY_SMS_ASKED = "sms_permission_asked"
+    companion object {
+        /** 液态玻璃底栏要求的最低 Android 版本：Android 13（TIRAMISU，API 33）。 */
+        const val LIQUID_GLASS_MIN_SDK: Int = Build.VERSION_CODES.TIRAMISU
+        val isLiquidGlassSupportedSdk: Boolean =
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+
+        private const val PREFS = "settings"
+        private const val KEY_THEME = "theme_mode"
+        private const val KEY_ICONS = "tab_icon_style"
+        private const val KEY_GLASS = "liquid_tab_bar"
+        private const val KEY_HOME_BG = "home_background"
+        private const val KEY_HITOKOTO = "hitokoto_enabled"
+        private const val KEY_ENDFIELD = "endfield_theme"
+        private const val KEY_HEATMAP = "home_heatmap_enabled"
+        private const val KEY_HIDE_HOME = "hide_home_enabled"
+        private const val KEY_TERMS = "terms_accepted"
+        private const val KEY_IDENTITY_LIST_ASKED = "identity_list_permission_asked"
+        private const val KEY_SMS_ASKED = "sms_permission_asked"
     }
 }

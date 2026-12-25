@@ -5,8 +5,13 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -104,6 +109,9 @@ private val EndfieldFabShape = CutCornerShape(bottomEnd = Ef.cutButton)
  * 与旁边的玻璃胶囊底栏同材质。
  *
  * 点击由调用方展开/收起托盘；一个可用官方 App 都没有时由调用方隐藏。
+ * [docked] 启用「隐藏主页」时为 true：展开托盘按钮作为底栏的第二个「自定义选项」。
+ * 普通 / 液态玻璃改为 52×44dp 胶囊形（两侧为半圆，无阴影、无辉光描边）；
+     * 终末地皮肤保持该皮肤的 52dp 信号黄切角方块；未启用时一切保持原默认。
  */
 @Composable
 fun IdentityDockButton(
@@ -114,6 +122,11 @@ fun IdentityDockButton(
     onBoundsChanged: ((Rect) -> Unit)? = null,
     /** 液态玻璃模式：与底栏共用同一个 backdrop；为 null 时是普通 Miuix FAB。 */
     backdrop: Backdrop? = null,
+    /**
+     * 「隐藏主页」模式：展开托盘作为底栏的第二个「自定义选项」，外观见类注释所述：
+     * 普通 / 玻璃为 52×44dp 胶囊形（两侧半圆、无辉光描边）；终末地保持 52dp 信号黄切角方块。
+     */
+    docked: Boolean = false,
 ) {
     val colors = MiuixTheme.colorScheme
     val endfield = LocalEndfield.current
@@ -125,19 +138,37 @@ fun IdentityDockButton(
         Modifier
     }
     val description = if (expanded) "身份码快捷入口，已展开" else "身份码快捷入口，已收起"
-    val iconSize = if (size < 60.dp) 22.dp else 26.dp
+    // 隐藏主页模式（docked=true）：展开托盘作为底栏的第二个「自定义选项」——
+    // 普通主题 / 液态玻璃：52×44dp 的胶囊形（两侧半圆，RoundedCornerShape(percent = 50)），
+    // 上下与胶囊内边缘留约 6dp，无辉光描边；
+    // 终末地皮肤：保持该皮肤默认的 52dp 信号黄切角方块（不改形状）。
+    // 未启用隐藏主页时保持原来的默认外观：普通 / 玻璃 60dp 圆形主色 FAB，终末地 52dp 切角方块。
+    val useDockedShape = docked && !endfield
+    val iconSize = if (docked) {
+        if (endfield) 22.dp else 22.dp
+    } else {
+        if (size < 60.dp) 22.dp else 26.dp
+    }
+    val buttonWidth = if (useDockedShape) 52.dp else size
+    val buttonHeight = if (useDockedShape) 44.dp else size
+    val dockedShape = RoundedCornerShape(percent = 50)
+    val sized = modifier
+        .then(if (useDockedShape) Modifier.size(width = buttonWidth, height = buttonHeight) else Modifier.size(size))
+        .then(measured)
+        .semantics { contentDescription = description }
 
-    if (glassBackdrop != null) {
+    // 在隐藏主页（docked）的一体化胶囊里，玻璃底栏自身已经有一层完整的玻璃表面和透镜；
+    // 中间按钮直接画一颗纯色的主色胶囊（与下方非玻璃分支同一画法），不再单独叠一层 drawBackdrop。
+    // 这样它既可以被 FloatingTabBar 干净地录进 middleBackdrop 让玻璃指示块折射透显，
+    // 又绝不会形成「玻璃里套玻璃」导致的多重折射 / 多重气泡。
+    if (glassBackdrop != null && !useDockedShape) {
         GlassDockSurface(
             onClick = onClick,
-            shape = CircleShape,
+            shape = if (useDockedShape) dockedShape else CircleShape,
             isInDark = colors.background.luminance() < 0.5f,
             tint = colors.primary,
             backdrop = glassBackdrop,
-            modifier = modifier
-                .size(size)
-                .then(measured)
-                .semantics { contentDescription = description },
+            modifier = sized,
         ) {
             Icon(
                 painter = painterResource(R.drawable.ic_parcel),
@@ -150,12 +181,10 @@ fun IdentityDockButton(
     }
 
     if (endfield) {
+        // 终末地皮肤：无论是否隐藏主页都保持默认的信号黄切角方块（52dp）。
         FloatingActionButton(
             onClick = onClick,
-            modifier = modifier
-                .size(size)
-                .then(measured)
-                .semantics { contentDescription = description },
+            modifier = modifier.size(size).then(measured).semantics { contentDescription = description },
             shape = EndfieldFabShape,
             containerColor = ef.signal,
             shadowElevation = 0.dp,
@@ -172,13 +201,47 @@ fun IdentityDockButton(
         return
     }
 
-    // 普通主题：不传 shape / containerColor / shadowElevation / minWidth / minHeight，全部用 Miuix 默认值。
+    if (useDockedShape) {
+        // 隐藏主页模式：叠在底栏第二格上的胶囊按钮（主色填充、无阴影、无辉光描边）。
+        // 不用 Miuix FAB——它没有按压缩放反馈；这里自己接 interactionSource，
+        // 按下时缩到 0.94，与液态玻璃按钮的按压反馈一致。
+        val interactionSource = remember { MutableInteractionSource() }
+        val pressed by interactionSource.collectIsPressedAsState()
+        val pressScale by animateFloatAsState(
+            targetValue = if (pressed) 0.94f else 1f,
+            animationSpec = tween(durationMillis = 120),
+            label = "identityDockPressScale",
+        )
+        Box(
+            modifier = sized
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
+                .background(colors.primary, dockedShape)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onClick,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_parcel),
+                contentDescription = null,
+                tint = colors.onPrimary,
+                modifier = Modifier.size(iconSize),
+            )
+        }
+        return
+    }
+
+    // 普通主题（未启用隐藏主页）：不传 shape / containerColor / shadowElevation / minWidth / minHeight，
+    // 全部用 Miuix 默认值（60dp 圆形主色 FAB + 默认阴影）。
     FloatingActionButton(
         onClick = onClick,
-        modifier = modifier
-            .size(size)
-            .then(measured)
-            .semantics { contentDescription = description },
+        modifier = sized,
     ) {
         Icon(
             painter = painterResource(R.drawable.ic_parcel),
@@ -217,6 +280,11 @@ fun IdentityDockTray(
     anchorBounds: Rect? = null,
     /** 液态玻璃模式：与底栏共用同一个 backdrop；为 null 时是普通 Miuix FAB。 */
     backdrop: Backdrop? = null,
+    /**
+     * 「隐藏主页」模式：托盘改为在底栏正上方水平居中，从下向上浮现（展开时自底边升起、
+     * 收起时向下隐去），时长与原来的左右展开相同；默认 false 时仍是右对齐 + 向右展开。
+     */
+    centeredAboveBar: Boolean = false,
 ) {
     if (appOrder.isEmpty()) return
     val colors = MiuixTheme.colorScheme
@@ -266,6 +334,62 @@ fun IdentityDockTray(
                 animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
                 label = "identityDockWidth",
             )
+            if (centeredAboveBar) {
+                // 「隐藏主页」模式：展开按钮已经是底栏胶囊内部的一格，底栏与按钮作为同一个整体。
+                // 托盘紧贴底栏上沿向上展开（宽度和原有高度动画保持一致；收起时向底栏缩回、
+                // 淡出的方向都朝向底栏本身，看起来像是底栏自己「长出 / 收回」这一块）：
+                // 展开 220ms（FastOutSlowInEasing），收起 140ms，宽度与按钮所在的中格中心对齐。
+                val density = LocalDensity.current
+                val bounds = anchorBounds
+                val overlay = overlayBounds
+                val bottomInset = if (bounds != null && overlay != null) {
+                    // 贴着底栏上沿留 8dp 间距：按钮高 44dp 居中在 64dp 胶囊里（按钮顶比胶囊顶低 10dp），
+                    // 所以按钮顶到托盘下沿的距离 = 10dp + 8dp = 18dp。
+                    with(density) { (overlay.bottom - bounds.top).toDp() } + 18.dp
+                } else {
+                    identityTrayBottomInset(endfield) - 4.dp
+                }
+                val trayWidth by animateDpAsState(
+                    targetValue = if (expanded) expandedWidth else 52.dp,
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                    label = "identityCenteredTrayWidth",
+                )
+                val progress = if (expandedWidth > 52.dp) {
+                    ((trayWidth - 52.dp) / (expandedWidth - 52.dp)).coerceIn(0f, 1f)
+                } else {
+                    if (expanded) 1f else 0f
+                }
+                AnimatedVisibility(
+                    visible = expanded,
+                    enter = fadeIn(tween(durationMillis = 140)) + expandVertically(
+                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                        expandFrom = Alignment.Bottom,
+                    ) + slideInVertically(
+                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                    ) { fullHeight -> fullHeight / 4 },
+                    exit = fadeOut(tween(durationMillis = 120)) + shrinkVertically(
+                        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+                        shrinkTowards = Alignment.Bottom,
+                    ),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = bottomInset),
+                ) {
+                    DockTraySurface(
+                        width = trayWidth.coerceAtLeast(52.dp),
+                        iconsAlpha = ((progress - 0.35f) / 0.55f).coerceIn(0f, 1f),
+                        appOrder = appOrder,
+                        onDismiss = onDismiss,
+                        glassBackdrop = glassBackdrop,
+                        trayShape = trayShape,
+                        trayColor = trayColor,
+                        endfield = endfield,
+                        isInDark = isInDark,
+                        centerIcons = true,
+                    )
+                }
+                return@BoxWithConstraints
+            }
             val progress = if (expandedWidth > DockRestingSize) {
                 ((width - DockRestingSize) / (expandedWidth - DockRestingSize)).coerceIn(0f, 1f)
             } else {
@@ -297,39 +421,76 @@ fun IdentityDockTray(
                     .align(Alignment.BottomEnd)
                     .padding(end = endInset, bottom = bottomInset),
             ) {
-                if (glassBackdrop != null) {
-                    GlassDockSurface(
-                        onClick = onDismiss,
-                        shape = trayShape,
-                        isInDark = isInDark,
-                        tint = trayColor,
-                        backdrop = glassBackdrop,
-                        modifier = Modifier
-                            .width(width)
-                            .height(DockRestingSize)
-                            .semantics { contentDescription = "身份码快捷入口托盘，已展开" },
-                    ) {
-                        DockIconRow(appOrder = appOrder, iconsAlpha = iconsAlpha, onOpen = onDismiss)
-                    }
-                } else {
-                    FloatingActionButton(
-                        // 点托盘空白处收起（点图标时内层 clickable 会先消费事件，不会误触这里）。
-                        onClick = onDismiss,
-                        modifier = Modifier
-                            .width(width)
-                            .height(DockRestingSize)
-                            .semantics { contentDescription = "身份码快捷入口托盘，已展开" },
-                        shape = trayShape,
-                        containerColor = trayColor,
-                        // 普通主题沿用 Miuix FAB 的默认阴影；终末地皮肤保持无阴影的平面风格。
-                        shadowElevation = if (endfield) 0.dp else 4.dp,
-                        minWidth = 0.dp,
-                        minHeight = 0.dp,
-                    ) {
-                        DockIconRow(appOrder = appOrder, iconsAlpha = iconsAlpha, onOpen = onDismiss)
-                    }
-                }
+                DockTraySurface(
+                    width = width,
+                    iconsAlpha = iconsAlpha,
+                    appOrder = appOrder,
+                    onDismiss = onDismiss,
+                    glassBackdrop = glassBackdrop,
+                    trayShape = trayShape,
+                    trayColor = trayColor,
+                    endfield = endfield,
+                    isInDark = isInDark,
+                )
             }
+        }
+    }
+}
+
+/** 托盘本体：终末地 / 玻璃 / 普通三种表面；宽高与图标透明度由调用方按动画进度传入。 */
+@Composable
+private fun DockTraySurface(
+    width: Dp,
+    iconsAlpha: Float,
+    appOrder: List<IdentityApp>,
+    onDismiss: () -> Unit,
+    glassBackdrop: Backdrop?,
+    trayShape: Shape,
+    trayColor: Color,
+    endfield: Boolean,
+    isInDark: Boolean,
+    centerIcons: Boolean = false,
+) {
+    if (glassBackdrop != null) {
+        GlassDockSurface(
+            onClick = onDismiss,
+            shape = trayShape,
+            isInDark = isInDark,
+            tint = trayColor,
+            backdrop = glassBackdrop,
+            modifier = Modifier
+                .width(width)
+                .height(DockRestingSize)
+                .semantics { contentDescription = "身份码快捷入口托盘，已展开" },
+        ) {
+            DockIconRow(
+                appOrder = appOrder,
+                iconsAlpha = iconsAlpha,
+                onOpen = onDismiss,
+                centerIcons = centerIcons,
+            )
+        }
+    } else {
+        FloatingActionButton(
+            // 点托盘空白处收起（点图标时内层 clickable 会先消费事件，不会误触这里）。
+            onClick = onDismiss,
+            modifier = Modifier
+                .width(width)
+                .height(DockRestingSize)
+                .semantics { contentDescription = "身份码快捷入口托盘，已展开" },
+            shape = trayShape,
+            containerColor = trayColor,
+            // 普通主题沿用 Miuix FAB 的默认阴影；终末地皮肤保持无阴影的平面风格。
+            shadowElevation = if (endfield) 0.dp else 4.dp,
+            minWidth = 0.dp,
+            minHeight = 0.dp,
+        ) {
+            DockIconRow(
+                appOrder = appOrder,
+                iconsAlpha = iconsAlpha,
+                onOpen = onDismiss,
+                centerIcons = centerIcons,
+            )
         }
     }
 }
@@ -401,13 +562,21 @@ private fun GlassDockSurface(
 
 /** 托盘里的图标行：左右内边距固定，图标随展开进度淡入。 */
 @Composable
-private fun DockIconRow(appOrder: List<IdentityApp>, iconsAlpha: Float, onOpen: () -> Unit) {
+private fun DockIconRow(
+    appOrder: List<IdentityApp>,
+    iconsAlpha: Float,
+    onOpen: () -> Unit,
+    centerIcons: Boolean = false,
+) {
     Row(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = DockSidePadding)
             .alpha(iconsAlpha),
-        horizontalArrangement = Arrangement.spacedBy(DockIconSpacing, Alignment.Start),
+        horizontalArrangement = Arrangement.spacedBy(
+            DockIconSpacing,
+            if (centerIcons) Alignment.CenterHorizontally else Alignment.Start,
+        ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         appOrder.forEach { app ->
@@ -451,4 +620,6 @@ private fun dockIdentityIcon(app: IdentityApp): Int = when (app) {
     IdentityApp.TAOBAO -> R.drawable.ic_identity_taobao
     IdentityApp.PDD -> R.drawable.ic_identity_pdd
     IdentityApp.CAINIAO -> R.drawable.ic_identity_cainiao
+    IdentityApp.JD -> R.drawable.ic_identity_jd
+    IdentityApp.DOUYIN -> R.drawable.ic_identity_douyin
 }

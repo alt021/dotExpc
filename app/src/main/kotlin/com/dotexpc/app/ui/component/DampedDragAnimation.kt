@@ -78,7 +78,9 @@ class DampedDragAnimation(
     val scaleY: Float get() = scaleYAnimation.value
     val velocity: Float get() = velocityAnimation.value
 
-    val modifier: Modifier = Modifier.pointerInput(Unit) {
+    // 键用实例本身：每次 remember 重建（例如切换「隐藏主页」导致 tabsCount 变化）都必须
+    // 换掉指针处理器，否则旧协程仍调用旧实例闭包里的 tab 列表 / 回调，底栏点按会失灵。
+    val modifier: Modifier = Modifier.pointerInput(this) {
         inspectDragGestures(
             onDragStart = { down ->
                 onDragStarted(down.position)

@@ -30,15 +30,18 @@ object IdentityApps {
     fun needsPermissionRequest(context: Context): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !hasPermission(context)
 
-    /** 该官方 App 是否已安装在本机（受当前包可见性 / 应用列表权限影响）。 */
-    fun isInstalled(context: Context, app: IdentityApp): Boolean {
+    /** 该官方 App 是否已安装在本机（受当前包可见性 / 应用列表权限影响；含同 App 的其它包名）。 */
+    fun isInstalled(context: Context, app: IdentityApp): Boolean =
+        (listOf(app.packageName) + app.alternativePackages).any { isPackageInstalled(context, it) }
+
+    private fun isPackageInstalled(context: Context, packageName: String): Boolean {
         val pm = context.packageManager
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pm.getApplicationInfo(app.packageName, PackageManager.ApplicationInfoFlags.of(0))
+                pm.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0))
             } else {
                 @Suppress("DEPRECATION")
-                pm.getApplicationInfo(app.packageName, 0)
+                pm.getApplicationInfo(packageName, 0)
             }
             true
         } catch (_: PackageManager.NameNotFoundException) {

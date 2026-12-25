@@ -12,10 +12,26 @@
         <intent>
             <action android:name="android.support.customtabs.action.CustomTabsService" />
         </intent>
-        <!-- 包可见性声明：未授予 QUERY_ALL_PACKAGES 时也仍能判断这三个官方 App 是否安装。 -->
+        <!-- 包可见性声明：未授予 QUERY_ALL_PACKAGES 时也仍能判断这几个官方 App 是否安装。 -->
         <package android:name="com.taobao.taobao" />
         <package android:name="com.xunmeng.pinduoduo" />
         <package android:name="com.cainiao.wireless" />
+        <package android:name="com.jingdong.app.mall" />
+        <package android:name="com.ss.android.ugc.aweme" />
+        <package android:name="com.ss.android.ugc.aweme.lite" />
+        <!-- Android 11+ 解析京东/抖音的深链（不带包名的兜底时校验解析结果是否官方 App）。 -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="openapp.jdmobile" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="snssdk1128" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="snssdk2329" />
+        </intent>
     </queries>
 
     <application

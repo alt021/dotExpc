@@ -10,7 +10,8 @@ import java.security.MessageDigest
  *   摘要已存在就整条跳过，不再解析、不再导入——这样用户删除了取件码后，同一条短信也不会被反复导入。
  * - 没见过的短信才解析；识别出取件码的短信把摘要交给调用方写入摘要库（保留 14 天，见 [SmsDigestStore]）。
  * - 待导入的取件码按码值忽略大小写去重，保留最早一条（旧短信先出现，地点以它为准）。
- * - 每条短信按「配置自动归类」的关键词匹配类别（见 [AutoClassify]）；都没命中的取件码由\n *   [PickupStore.importFromSms] 存进「未分类」。
+ * - 每条短信按「归类」里当前分类模式（[ClassifySnapshot]）的关键词匹配类别；
+ *   都没命中的取件码由 [PickupStore.importFromSms] 存进「未分类」。
  */
 object SmsPickupImport {
 
@@ -18,8 +19,8 @@ object SmsPickupImport {
     data class Entry(
         val code: String,
         val location: String,
-        /** 按「配置自动归类」的关键词匹配得到的类别；都没命中为「未分类」。 */
-        val platform: Platform = Platform.UNCLASSIFIED,
+        /** 按当前分类模式的关键词匹配得到的类别 id；都没命中为「未分类」。 */
+        val category: String = PickupCategory.ID_UNCLASSIFIED,
     )
 
     /** 一次短信解析的结果。 */
@@ -55,7 +56,7 @@ object SmsPickupImport {
         knownDigests: Set<String>,
         now: Long = System.currentTimeMillis(),
         days: Int = SmsPickup.RECENT_DAYS,
-        keywordsByPlatform: Map<Platform, List<String>> = emptyMap(),
+        classify: ClassifySnapshot = ClassifySnapshot(ClassifyMode.OUTBOUND),
     ): Outcome {
         val cutoff = now - days.toLong() * SmsPickup.DAY_MS
         val seenCodes = HashSet<String>()
@@ -71,11 +72,11 @@ object SmsPickupImport {
             }
             val parsed = PickupSmsParser.parse(message.body) ?: continue
             digests.add(digest)
-            // 按用户配置的关键词给这条短信归类；都没命中则归入「未分类」。
-            val platform = AutoClassify.classify(message.body, keywordsByPlatform)
+            // 按当前分类模式的关键词给这条短信归类；都没命中则归入「未分类」。
+            val category = classify.classifyText(message.body).id
             for (code in parsed.codes) {
                 if (seenCodes.add(code.lowercase())) {
-                    entries.add(Entry(code = code, location = parsed.location, platform = platform))
+                    entries.add(Entry(code = code, location = parsed.location, category = category))
                 }
             }
         }

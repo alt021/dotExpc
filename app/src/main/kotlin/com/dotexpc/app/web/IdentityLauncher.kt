@@ -37,6 +37,8 @@ fun openIdentityCode(context: Context, app: IdentityApp) {
             IdentityApp.TAOBAO -> openTaobao(context)
             IdentityApp.PDD -> openPdd(context)
             IdentityApp.CAINIAO -> openCainiao(context)
+            IdentityApp.JD -> openJd(context)
+            IdentityApp.DOUYIN -> openDouyin(context)
         }
         if (!opened) {
             // 什么都没能打开：撤销预约的自动进入 PiP（已进入的话回到全屏），并提示。
@@ -73,8 +75,11 @@ private const val CAINIAO_IDENTITY_WEB =
     "https://market.m.taobao.com/app/cn-yz/multi-activity/authCode.html"
 
 private const val TAOBAO_PACKAGE = "com.taobao.taobao"
+private const val JD_PACKAGE = "com.jingdong.app.mall"
 private const val PDD_PACKAGE = "com.xunmeng.pinduoduo"
 private const val CAINIAO_PACKAGE = "com.cainiao.wireless"
+private const val DOUYIN_PACKAGE = "com.ss.android.ugc.aweme"
+private const val DOUYIN_LITE_PACKAGE = "com.ss.android.ugc.aweme.lite"
 
 /**
  * 与 pickupcode 对齐的深链：
@@ -93,6 +98,18 @@ private const val CAINIAO_TAOBAO_IDENTITY_DEEPLINK =
 private const val PDD_IDENTITY_DEEPLINK =
     "pinduoduo://com.xunmeng.pinduoduo/mdkd/package"
 
+// 京东驿站的官方身份码 H5（与 pickupcode 等开源项目使用同一个入口）。
+private const val JD_IDENTITY_DEEPLINK =
+    "openapp.jdmobile://virtual?params=%7B%22category%22%3A%22jump%22%2C%22des%22%3A%22m%22%2C%22url%22%3A%22https%3A%2F%2Fconvenient-h5.jd.com%2FidentityCode%3Fchannel%3Dxueshengjirukou%22%7D"
+// 京东订单列表（身份码深链失效时的次选，再不行就打开京东首页）。
+private const val JD_ORDER_DEEPLINK =
+    "openapp.jdmobile://virtual?params=%7B%22category%22%3A%22jump%22%2C%22des%22%3A%22orderlist%22%7D"
+// 抖音商城订单列表（展示待收货、物流与取件码）；正版与极速版各自使用自己的 scheme。
+private const val DOUYIN_ORDER_DEEPLINK = "snssdk1128://ecom_order_list"
+private const val DOUYIN_LITE_ORDER_DEEPLINK = "snssdk2329://ecom_order_list"
+private const val DOUYIN_WALLET_DEEPLINK = "snssdk1128://wallet"
+private const val DOUYIN_LITE_WALLET_DEEPLINK = "snssdk2329://wallet"
+
 /** 深链目标：uri 与可选的限定包名（null 表示交给系统解析，但必须由对应的官方 App 接管）。 */
 private data class DeepLink(val uri: String, val targetPackage: String?)
 
@@ -108,7 +125,7 @@ private fun openTaobao(context: Context): Boolean {
         ),
         DeepLink(TAOBAO_TBOPEN_IDENTITY_DEEPLINK, TAOBAO_PACKAGE),
     )
-    if (tryDeepLinks(context, links)) return true
+    if (tryDeepLinks(context, links, emptySet())) return true
     // 深链在部分版本上可能不认：只把淘宝 App 打开到首页，不在本应用或浏览器里代替它。
     return launchApp(context, TAOBAO_PACKAGE)
 }
@@ -123,7 +140,7 @@ private fun openPdd(context: Context): Boolean {
         // 个别 ROM 上 setPackage 会被拒绝：不带包名再试一次，但仅当解析结果确实是官方拼多多。
         DeepLink(PDD_IDENTITY_DEEPLINK, null),
     )
-    if (tryDeepLinks(context, links)) return true
+    if (tryDeepLinks(context, links, setOf(PDD_PACKAGE))) return true
     return launchApp(context, PDD_PACKAGE)
 }
 
@@ -136,8 +153,40 @@ private fun openCainiao(context: Context): Boolean {
         DeepLink(CAINIAO_IDENTITY_DEEPLINK, TAOBAO_PACKAGE),
         DeepLink(CAINIAO_TAOBAO_IDENTITY_DEEPLINK, TAOBAO_PACKAGE),
     )
-    if (tryDeepLinks(context, links)) return true
+    if (tryDeepLinks(context, links, emptySet())) return true
     return launchApp(context, CAINIAO_PACKAGE) || launchApp(context, TAOBAO_PACKAGE)
+}
+
+/**
+ * 京东身份码：先试京东官方身份码页，再退订单列表与京东首页。
+ * 不带包名的兜底只允许由京东 App 解析，避免被浏览器或其它 App 接管。
+ */
+private fun openJd(context: Context): Boolean {
+    val links = listOf(
+        DeepLink(JD_IDENTITY_DEEPLINK, JD_PACKAGE),
+        DeepLink(JD_IDENTITY_DEEPLINK, null),
+        DeepLink(JD_ORDER_DEEPLINK, JD_PACKAGE),
+    )
+    if (tryDeepLinks(context, links, setOf(JD_PACKAGE))) return true
+    return launchApp(context, JD_PACKAGE)
+}
+
+/**
+ * 抖音（含极速版）：抖音没有独立公开的身份码页面，取件码在商城订单的物流详情里展示，
+ * 所以直达抖音商城订单列表；单条深链拉不起来时依次试极速版、钱包里的我的快递、App 首页。
+ * 不带包名的兜底只允许由抖音或抖音极速版解析。
+ */
+private fun openDouyin(context: Context): Boolean {
+    val links = listOf(
+        DeepLink(DOUYIN_ORDER_DEEPLINK, DOUYIN_PACKAGE),
+        DeepLink(DOUYIN_LITE_ORDER_DEEPLINK, DOUYIN_LITE_PACKAGE),
+        DeepLink(DOUYIN_ORDER_DEEPLINK, DOUYIN_LITE_PACKAGE),
+        DeepLink(DOUYIN_WALLET_DEEPLINK, DOUYIN_PACKAGE),
+        DeepLink(DOUYIN_LITE_WALLET_DEEPLINK, DOUYIN_LITE_PACKAGE),
+        DeepLink(DOUYIN_ORDER_DEEPLINK, null),
+    )
+    if (tryDeepLinks(context, links, setOf(DOUYIN_PACKAGE, DOUYIN_LITE_PACKAGE))) return true
+    return launchApp(context, DOUYIN_PACKAGE) || launchApp(context, DOUYIN_LITE_PACKAGE)
 }
 
 /**
@@ -152,12 +201,18 @@ private fun buildDeepLinkIntent(uriString: String, targetPackage: String?): Inte
 
 /**
  * 逐个尝试深链；抛异常（未安装 / 无 Activity 处理 / 被系统拒绝）就试下一个。
- * 不带包名的兜底只允许解析到官方拼多多，避免被浏览器或其它 App 接管。
+ * 不带包名的兜底只允许解析到 [allowedUnscopedPackages] 里的官方 App，避免被浏览器或其它 App 接管。
  */
-private fun tryDeepLinks(context: Context, links: List<DeepLink>): Boolean {
+private fun tryDeepLinks(
+    context: Context,
+    links: List<DeepLink>,
+    allowedUnscopedPackages: Set<String>,
+): Boolean {
     for (link in links) {
         val intent = buildDeepLinkIntent(link.uri, link.targetPackage)
-        if (link.targetPackage == null && !resolvesToPackage(context, intent, PDD_PACKAGE)) {
+        if (link.targetPackage == null &&
+            allowedUnscopedPackages.none { resolvesToPackage(context, intent, it) }
+        ) {
             continue
         }
         try {

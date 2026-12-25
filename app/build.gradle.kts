@@ -17,9 +17,9 @@ android {
         applicationId = "com.dotexpc.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        // 1.2.1：内部版本号按 major*10000 + minor*100 + patch 同步为 10201
-        versionCode = 10201
-        versionName = "1.2.1"
+        // 1.3.0：内部版本号按 major*10000 + minor*100 + patch 同步为 10300
+        versionCode = 10300
+        versionName = "1.3.0"
     }
 
     buildTypes {

@@ -10,10 +10,15 @@ import org.json.JSONObject
 /** 标记为已取的件保留 3 天，到期自动删除。 */
 const val PICKED_RETENTION_MS = 3L * 24 * 60 * 60 * 1000
 
-/** 一条取件码；码、驿站、备注都按完整字符串保存，不做拆分。 */
+/**
+ * 一条取件码；码、驿站、备注都按完整字符串保存，不做拆分。
+ *
+ * [category] 是分类 id：出库方式模式下是 [Platform.id]（taobao / pdd / jd / douyin），
+ * 存放地点模式下是 `location:<小写关键词>`，未分类是 `unclassified`。
+ */
 data class PickupCode(
     val code: String,
-    val platform: Platform,
+    val category: String = Platform.TAOBAO.id,
     val note: String = "",
     val picked: Boolean = false,
     val pickedAt: Long = 0L,
@@ -25,6 +30,13 @@ data class PickupCode(
     /** 到期自动删除的时间点；未取件的件为 0。 */
     val autoDeleteAt: Long
         get() = if (picked && pickedAt > 0L) pickedAt + PICKED_RETENTION_MS else 0L
+
+    /**
+     * 重新归类时用来匹配关键词的文本：短信识别出的存放地点 + 备注。
+     * （短信正文不落盘，所以整理/切换模式时只能依据已保存的取件码信息。）
+     */
+    val classifyText: String
+        get() = listOf(location, note).filter { it.isNotBlank() }.joinToString(" ")
 }
 
 /** 手动添加的取件码，只保存在本机。 */
@@ -57,8 +69,8 @@ class PickupStore(context: Context) {
     val pendingCount: Int get() = codes.count { !it.picked }
 
     /**
-     * 把短信里识别出的取件码导入为对应类别（默认「未分类」；按「配置自动归类」命中关键词的
-     * 条目会带上 [SmsPickupImport.Entry.platform]）：不覆盖已存在的码（按码值忽略大小写去重），
+     * 把短信里识别出的取件码导入为对应类别（默认「未分类」；按「归类」里当前分类模式的关键词
+     * 命中得到的条目会带上 [SmsPickupImport.Entry.category]）：不覆盖已存在的码（按码值忽略大小写去重），
      * 不改变用户已有的备注/已取状态；识别到的取件地点默认填入备注（最多 [MAX_NOTE_LENGTH] 字），
      * 同时完整存进 [PickupCode.location]。
      *
@@ -78,7 +90,7 @@ class PickupStore(context: Context) {
             merged.add(
                 PickupCode(
                     code = code,
-                    platform = entry.platform,
+                    category = entry.category,
                     // 识别到的地点默认填入备注；备注上限 20 字，完整地点仍保留在 location 字段。
                     note = location.take(MAX_NOTE_LENGTH),
                     location = location.take(MAX_LOCATION_LENGTH),
@@ -131,27 +143,46 @@ class PickupStore(context: Context) {
     }
 
     /** 成功返回 null，失败返回给用户看的原因。 */
-    fun add(rawCode: String, platform: Platform, rawNote: String): String? {
+    fun add(rawCode: String, category: String, rawNote: String): String? {
         val code = rawCode.trim()
         val note = rawNote.trim()
         return validate(code, note, self = null) ?: run {
-            codes = codes + PickupCode(code = code, platform = platform, note = note)
+            codes = codes + PickupCode(code = code, category = category, note = note)
             save()
             null
         }
     }
 
     /** 编辑后保留原来的已取/未取状态。 */
-    fun update(target: PickupCode, rawCode: String, platform: Platform, rawNote: String): String? {
+    fun update(target: PickupCode, rawCode: String, category: String, rawNote: String): String? {
         val code = rawCode.trim()
         val note = rawNote.trim()
         return validate(code, note, self = target) ?: run {
             codes = codes.map {
-                if (it == target) it.copy(code = code, platform = platform, note = note) else it
+                if (it == target) it.copy(code = code, category = category, note = note) else it
             }
             save()
             null
         }
+    }
+
+    /**
+     * 按 [snapshot]（当前分类模式 + 该模式下的关键词）重新给全部取件码分类。
+     * 只改分类，不动备注、地点、已取状态；未被关键词命中的一律归入「未分类」。
+     * 返回分类发生变化的条数。
+     */
+    fun reclassify(snapshot: ClassifySnapshot): Int {
+        var changed = 0
+        val updated = codes.map { item ->
+            val newCategory = snapshot.classifyText(item.classifyText).id
+            if (newCategory != item.category) changed++
+            item.copy(category = newCategory)
+        }
+        if (changed > 0) {
+            codes = updated
+            save()
+        }
+        return changed
     }
 
     fun togglePicked(target: PickupCode, now: Long = System.currentTimeMillis()) {
@@ -201,10 +232,20 @@ class PickupStore(context: Context) {
                     is JSONObject -> {
                         val code = item.optString("code").trim()
                         if (code.isEmpty()) continue
+                        // 旧数据只有 platform 字段（出库方式分类）；优先读新的 category 字段。
+                        val raw = item.optString("category").takeIf { it.isNotBlank() }
+                            ?: item.optString("platform").takeIf { it.isNotBlank() }
+                        val category = when {
+                            raw == null -> Platform.TAOBAO.id
+                            raw == PickupCategory.ID_UNCLASSIFIED -> PickupCategory.ID_UNCLASSIFIED
+                            PickupCategory.isLocationId(raw) -> raw
+                            Platform.fromId(raw) != null -> raw
+                            else -> PickupCategory.ID_UNCLASSIFIED
+                        }
                         add(
                             PickupCode(
                                 code = code,
-                                platform = Platform.fromId(item.optString("platform")) ?: Platform.TAOBAO,
+                                category = category,
                                 note = item.optString("note").trim().take(MAX_NOTE_LENGTH),
                                 picked = item.optBoolean("picked", false),
                                 pickedAt = item.optLong("picked_at", 0L),
@@ -217,7 +258,7 @@ class PickupStore(context: Context) {
                     // 旧版本只存码值字符串，加载时按淘宝、未取迁移过来。
                     is String -> {
                         val code = item.trim()
-                        if (code.isNotEmpty()) add(PickupCode(code = code, platform = Platform.TAOBAO))
+                        if (code.isNotEmpty()) add(PickupCode(code = code, category = Platform.TAOBAO.id))
                     }
 
                     else -> Unit
@@ -232,7 +273,9 @@ class PickupStore(context: Context) {
             array.put(
                 JSONObject().apply {
                     put("code", item.code)
-                    put("platform", item.platform.id)
+                    put("category", item.category)
+                    // 旧的 platform 字段继续写，方便回退到只认识出库方式分类的版本读取。
+                    put("platform", legacyPlatformId(item.category))
                     put("note", item.note)
                     put("picked", item.picked)
                     put("picked_at", item.pickedAt)
@@ -243,6 +286,10 @@ class PickupStore(context: Context) {
         }
         prefs.edit().putString(KEY, array.toString()).apply()
     }
+
+    /** 回退兼容用：把分类 id 折成旧版认识的 platform id（地点类别 / 未知都写成未分类）。 */
+    private fun legacyPlatformId(category: String): String =
+        Platform.fromId(category)?.id ?: PickupCategory.ID_UNCLASSIFIED
 
     private companion object {
         const val PREFS = "pickup_codes"

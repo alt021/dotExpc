@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -132,6 +131,21 @@ fun FloatingTabBar(
     backdrop: LayerBackdrop? = null,
     /** 嵌在胶囊右侧的独立动作（身份码快捷入口按钮）；为 null 时底栏保持居中。 */
     action: (@Composable () -> Unit)? = null,
+    /**
+     * 「隐藏主页」模式重制：中间一格是第二个「自定义选项」。
+     * 三格排成「取件码 / 展开托盘按钮 / 选项」：第二格的 [AppTab] 为 null，不画默认图标文字，
+     * 由调用方把展开托盘的按钮通过 [middleAction] 画在第二格上，外观完全自定义。
+     * 它是选项但不是页面：左右滑动 / 拖动指示块时永远不会停在第二格（不可被激活）；
+     * 点击它只展开 / 收起托盘、不关联页面切换；取件码与选项两个标签照常可点击、可拖动切换。
+     * 默认 false 时完全沿用原来的三标签。
+     */
+    customMiddleTab: Boolean = false,
+    /** 画在第二个自定义选项上的按钮（隐藏主页模式的展开 / 收起托盘按钮）；仅 [customMiddleTab] 时生效。 */
+    middleAction: (@Composable () -> Unit)? = null,
+    /**
+     * [middleAction] 参与底栏整体的渲染与动效（随胶囊共享 panelOffset 位移，并在玻璃模式下
+     * 作为指示块下方的一层参与绘制），不再独立叠放在底栏之外。
+     */
 ) {
     val colors = MiuixTheme.colorScheme
     val isInDark = colors.background.luminance() < 0.5f
@@ -139,15 +153,29 @@ fun FloatingTabBar(
     val accentColor = colors.primary
     val tabContentColor = colors.onSurface
     val containerColor = colors.surfaceContainer
-    val tabs = AppTab.entries
+    // 隐藏主页模式：第二个选项为 null——它是自定义外观的「展开托盘」选项，不是页面，
+    // 没有选中态；真正的页面只有取件码（下标 0）与选项（下标 2）两页。
+    val tabs: List<AppTab?> = if (customMiddleTab) {
+        listOf(AppTab.PICKUP, null, AppTab.OPTIONS)
+    } else {
+        AppTab.entries
+    }
     val tabsCount = tabs.size
-    val selectedIndex = tabs.indexOf(selected)
+    val selectedIndex = tabs.indexOf(selected).takeIf { it >= 0 } ?: 0
+    // 可选中的真实选项下标（跳过 null 的自定义选项）：拖动换算目标时用。
+    val firstRealIndex = tabs.indexOfFirst { it != null }.coerceAtLeast(0)
+    val lastRealIndex = tabs.indexOfLast { it != null }.coerceAtLeast(0)
 
-    // 玻璃模式额外录两层：胶囊的玻璃表面、一层不可见的主题色图标。
-    // 指示块采样这两层，既有磨砂底面，又不会把页面内容原样透出来。
+    // 玻璃模式额外录两层（隐藏主页模式再多录一层纯绘制的中间按钮）：
+    // 胶囊的玻璃表面、主题色图标副本、纯绘制的中间胶囊按钮（不含第二层 drawBackdrop）。
     val barBackdrop = rememberLayerBackdrop()
     val tabsBackdrop = rememberLayerBackdrop()
-    val indicatorBackdrop = rememberCombinedBackdrop(barBackdrop, tabsBackdrop)
+    val middleBackdrop = rememberLayerBackdrop()
+    val indicatorBackdrop = if (customMiddleTab) {
+        rememberCombinedBackdrop(barBackdrop, tabsBackdrop, middleBackdrop)
+    } else {
+        rememberCombinedBackdrop(barBackdrop, tabsBackdrop)
+    }
 
     val density = LocalDensity.current
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
@@ -172,7 +200,6 @@ fun FloatingTabBar(
 
     var currentIndex by remember { mutableIntStateOf(selectedIndex) }
     val onSelectedUpdated by rememberUpdatedState(onSelect)
-
     fun indexAt(positionX: Float): Int {
         if (tabWidthPx == 0f) return currentIndex
         val horizontalPaddingPx = with(density) { 4.dp.toPx() }
@@ -182,7 +209,7 @@ fun FloatingTabBar(
             .coerceIn(0, tabsCount - 1)
     }
 
-    val drag = remember(scope, tabsCount, density, isLtr) {
+    val drag = remember(scope, tabsCount, density, isLtr, tabs) {
         DampedDragAnimation(
             animationScope = scope,
             initialValue = selectedIndex.toFloat(),
@@ -192,13 +219,20 @@ fun FloatingTabBar(
             pressedScale = 78f / 56f,
             canDrag = { offset -> offset.x in 0f..totalWidthPx },
             onDragStarted = { position ->
-                updateValue(indexAt(position.x).toFloat())
+                // 起手落在第二个自定义选项（null）上时不把它当成选中目标：指示块留在原真实标签。
+                val slot = indexAt(position.x)
+                if (tabs.getOrNull(slot) != null) updateValue(slot.toFloat())
             },
             onDragStopped = {
-                val targetIndex = targetValue.roundToInt().coerceIn(0, tabsCount - 1)
+                var targetIndex = targetValue.roundToInt().coerceIn(0, tabsCount - 1)
+                if (tabs[targetIndex] == null) {
+                    // 第二个自定义选项永远不会被激活：拖动途中指示块可以经过中间格（跟随手指），
+                    // 松手落在中间格时取更靠近的相邻真实标签（<1.5 取件码，否则选项）。
+                    targetIndex = if (targetValue < 1.5f) firstRealIndex else lastRealIndex
+                }
                 if (currentIndex != targetIndex) {
                     currentIndex = targetIndex
-                    onSelectedUpdated(tabs[targetIndex])
+                    tabs[targetIndex]?.let(onSelectedUpdated)
                 }
                 updateValue(targetIndex.toFloat())
                 scope.launch { offsetAnimation.animateTo(0f, spring(1f, 300f, 0.5f)) }
@@ -229,9 +263,11 @@ fun FloatingTabBar(
 
     fun activateTab(index: Int) {
         if (index !in 0 until tabsCount) return
-        // 点击当前标签也要通知：主页面层据此判断用户是否选择了取件码。
+        // 第二个自定义选项（null）不是页面：点它（按钮自己处理展开托盘）不切页、不选中。
+        // 取件码 / 选项两个标签照常点击切页并在指示块上高亮。
+        val tab = tabs.getOrNull(index) ?: return
         currentIndex = index
-        onSelectedUpdated(tabs[index])
+        onSelectedUpdated(tab)
         drag.animateToValue(index.toFloat())
     }
 
@@ -253,6 +289,8 @@ fun FloatingTabBar(
             .padding(start = 28.dp, end = endInset, bottom = bottomPadding),
         contentAlignment = Alignment.CenterStart,
     ) {
+        // 以下胶囊、玻璃录音层、指示块与非隐藏主页时完全共用同一条原版渲染路径，
+        // 保证非玻璃模式没有任何多余的整体缩放动画、玻璃模式不会出现多重采样叠加。
         Row(
             Modifier
                 .onGloballyPositioned { coords ->
@@ -273,7 +311,7 @@ fun FloatingTabBar(
                                 lens(24.dp.toPx(), 24.dp.toPx())
                             },
                             layerBlock = {
-                                // 按下时整块胶囊轻微鼓起来。
+                                // 按下时整块胶囊轻微鼓起来（仅玻璃模式的材质层，与原版一致）。
                                 val progress = drag.pressProgress
                                 val scale = 1f + 16.dp.toPx() / size.width * progress
                                 scaleX = scale
@@ -316,7 +354,7 @@ fun FloatingTabBar(
             }
         }
 
-        // 仅记录胶囊的玻璃表面（不含图标），供指示块采样。
+        // 仅记录胶囊的玻璃表面（不含图标），供指示块采样。与原版完全一致。
         if (backdrop != null) {
             Box(
                 Modifier
@@ -351,7 +389,7 @@ fun FloatingTabBar(
             )
         }
 
-        // 仅记录进 tabsBackdrop，本身不可见，也不参与点击。
+        // 仅记录进 tabsBackdrop 的主题色图标/文字（第二格 tab == null 时中间为空槽），本身不可见。
         if (backdrop != null) {
             Row(
                 Modifier
@@ -378,6 +416,33 @@ fun FloatingTabBar(
             }
         }
 
+        // 液态玻璃模式下的中间按钮：纯绘制的胶囊按钮直接放在这层 layerBackdrop(middleBackdrop) 里——
+        // 这个 Box 本身正常显示在屏幕上（不加 alpha(0f)，只画一次，不会多出重影），
+        // 同时作为指示块采样源 middleBackdrop 的一部分被录制。
+        // 指示块画在它上面（更高层级）：按住拖动时玻璃折射 / 高光 / 拉伸压在按钮之上，
+        // 而因为指示块采样了 middleBackdrop，玻璃高光 / 透镜里也能真实透出这颗按钮。
+        // 按钮随 drag.pressProgress 与胶囊玻璃底用完全相同的比例一起鼓起，松手一起回弹。
+        if (customMiddleTab && middleAction != null && backdrop != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    // layerBackdrop 写在最外层固定自身坐标；缩放放在里面只影响按钮像素本身，
+                    // 与 barBackdrop（先 layerBackdrop 后内部 drawBackdrop 的 layerBlock）做法一致。
+                    .layerBackdrop(middleBackdrop)
+                    .graphicsLayer {
+                        translationX = panelOffset
+                        val progress = drag.pressProgress
+                        // 胶囊玻璃底按 16dp/胶囊总宽 鼓起；按钮按自身宽度折算同等鼓起幅度，和底栏一起变大/回弹。
+                        val selfScale = 1f + (8.dp.toPx() / size.width) * progress
+                        scaleX = selfScale
+                        scaleY = selfScale
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                middleAction()
+            }
+        }
+
         if (tabWidthPx > 0f) {
             val tabWidthDp = with(density) { tabWidthPx.toDp() }
             Box(
@@ -393,8 +458,6 @@ fun FloatingTabBar(
                                 backdrop = indicatorBackdrop,
                                 shape = { pillShape },
                                 effects = {
-                                    // 底面已经是胶囊玻璃，这里只补按住时的折射；
-                                    // 不再模糊图标层，否则选中的图标和文字会被糊成一团。
                                     val progress = drag.pressProgress
                                     lens(
                                         refractionHeight = 10.dp.toPx() * progress,
@@ -413,7 +476,6 @@ fun FloatingTabBar(
                                 layerBlock = {
                                     scaleX = drag.scaleX
                                     scaleY = drag.scaleY
-                                    // 拖得越快，指示块越扁、越被拉长。
                                     val velocity = drag.velocity / 10f
                                     scaleX /= 1f - (velocity * 0.75f).coerceIn(-0.2f, 0.2f)
                                     scaleY *= 1f - (velocity * 0.25f).coerceIn(-0.2f, 0.2f)
@@ -438,6 +500,8 @@ fun FloatingTabBar(
                 contentAlignment = Alignment.CenterStart,
             ) {
                 if (backdrop == null) {
+                    // 非玻璃模式：选中高亮底片 + 反向对齐的主色标签副本，让选中项显示强调色；
+                    // 中间格 tab == null 为空槽，不会与中间按钮冲突。
                     CompositionLocalProvider(LocalContentColor provides accentColor) {
                         Row(
                             Modifier
@@ -463,11 +527,8 @@ fun FloatingTabBar(
             }
         }
 
-        // 底栏右侧的独立动作（身份码快捷入口按钮）：位于胶囊之外、与胶囊同一行，
-        // 胶囊已按 actionGap 为它让出位置。
+        // 底栏右侧的独立动作（仅未开启隐藏主页时非空）。
         if (action != null) {
-            // 外层 padding 已经为它让出了右侧 64dp + 间距的位置；把动作从内容区右缘
-            // 再右移同样距离，正好落进那块留白里，与胶囊并排且右缘对齐。
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
@@ -477,18 +538,41 @@ fun FloatingTabBar(
                 action()
             }
         }
+
+        // 非玻璃模式下的中间按钮：最后画在最上层，不被选中高亮盖住；
+        // 与胶囊共享 panelOffset，没有任何额外缩放（恢复非玻璃模式原本的观感）。
+        if (customMiddleTab && middleAction != null && backdrop == null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .graphicsLayer { translationX = panelOffset },
+                contentAlignment = Alignment.Center,
+            ) {
+                middleAction()
+            }
+        }
     }
 }
+
 
 @Composable
 private fun RowScope.TabItems(
     activateTab: (Int) -> Unit,
-    tabs: List<AppTab>,
+    tabs: List<AppTab?>,
     currentIndex: Int,
     iconStyle: TabIconStyle,
     interactive: Boolean = true,
 ) {
     tabs.forEachIndexed { index, tab ->
+        if (tab == null) {
+            FloatingTabBarItem(
+                selected = false,
+                onClick = {},
+                interactive = false,
+                modifier = Modifier.defaultMinSize(minWidth = 76.dp),
+            ) {}
+            return@forEachIndexed
+        }
         FloatingTabBarItem(
             selected = currentIndex == index,
             onClick = { activateTab(index) },
