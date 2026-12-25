@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -18,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -27,6 +29,7 @@ import com.dotexpc.app.data.ClassifyMode
 import com.dotexpc.app.data.HitokotoStore
 import com.dotexpc.app.data.HomeBackground
 import com.dotexpc.app.data.PickupStore
+import com.dotexpc.app.data.QuickReturnMode
 import com.dotexpc.app.data.TabIconStyle
 import com.dotexpc.app.data.ThemeMode
 import com.dotexpc.app.ui.component.AppButton
@@ -40,6 +43,10 @@ import com.dotexpc.app.ui.component.AppTopBar
 import com.dotexpc.app.ui.component.ClickAnchoredPositionProvider
 import com.dotexpc.app.ui.component.appScrollBehavior
 import com.dotexpc.app.ui.component.trackPressX
+import com.dotexpc.app.pip.QuickReturnLiveNotification
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.DropdownImpl
 import top.yukonga.miuix.kmp.basic.Icon
@@ -50,7 +57,7 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.overlay.OverlayListPopup
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-/** 选项页：只有外观与关于两个分区；应用不保存任何账号或登录状态。 */
+/** 选项页分区：外观、行为（快捷返回与归类）、关于；应用不保存任何账号或登录状态。 */
 @Composable
 fun OptionsScreen(
     settings: AppSettings,
@@ -70,6 +77,21 @@ fun OptionsScreen(
     var showBackgroundMenu by remember { mutableStateOf(false) }
     var showRefreshHitokoto by remember { mutableStateOf(false) }
     var showModeMenu by remember { mutableStateOf(false) }
+    var showQuickReturnMenu by remember { mutableStateOf(false) }
+    var showLivePermissionDialog by remember { mutableStateOf(false) }
+    val quickReturnTapX = remember { mutableFloatStateOf(0f) }
+    val quickReturnAnchor = remember { ClickAnchoredPositionProvider(quickReturnTapX) }
+    val context = LocalContext.current
+    // 从系统权限设置页回到选项页时刷新权限状态（用于副文本提示）。
+    var livePermissionTick by remember { mutableStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) livePermissionTick++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val themeTapX = remember { mutableFloatStateOf(0f) }
     val iconTapX = remember { mutableFloatStateOf(0f) }
     val backgroundTapX = remember { mutableFloatStateOf(0f) }
@@ -289,14 +311,57 @@ fun OptionsScreen(
                     },
                     onClick = if (glassDisabled) null else ({ settings.toggleLiquidTabBar() }),
                 )
+
             }
 
-            AppSectionTitle("归类")
+            AppSectionTitle("行为")
             AppCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
             ) {
+                // 快捷返回：副文本只显示当前模式名称，图标固定用 Material 返回箭头（AppIcons.Back），不跟随选择变化。
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .trackPressX(quickReturnTapX),
+                ) {
+                    OptionRow(
+                        title = "快捷返回",
+                        summary = settings.quickReturnMode.label,
+                        icon = AppIcons.Back,
+                        onClick = { showQuickReturnMenu = true },
+                    )
+                    OverlayListPopup(
+                        show = showQuickReturnMenu,
+                        popupPositionProvider = quickReturnAnchor,
+                        onDismissRequest = { showQuickReturnMenu = false },
+                    ) {
+                        ListPopupColumn {
+                            QuickReturnMode.entries.forEachIndexed { index, mode ->
+                                DropdownImpl(
+                                    text = mode.label,
+                                    optionSize = QuickReturnMode.entries.size,
+                                    isSelected = mode == settings.quickReturnMode,
+                                    index = index,
+                                    onSelectedIndexChange = {
+                                        settings.selectQuickReturnMode(mode)
+                                        showQuickReturnMenu = false
+                                        if (mode == QuickReturnMode.LIVE_NOTIFICATION) {
+                                            if (!QuickReturnLiveNotification.canPostLiveNotification(context)) {
+                                                showLivePermissionDialog = true
+                                            } else {
+                                                QuickReturnLiveNotification.ensureChannel(context)
+                                            }
+                                        } else {
+                                            QuickReturnLiveNotification.dismiss(context)
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
                 Box(
                     Modifier
                         .fillMaxWidth()
@@ -383,6 +448,59 @@ fun OptionsScreen(
                         scope.launch { hitokoto.refreshNow() }
                     },
                     modifier = Modifier.weight(1f),
+                )
+            }
+        }
+
+        // 启用 Live 通知但条件未满足时的引导弹窗：
+        // - Android < 16：说明只有 Android 16+ 支持系统级 Live 更新，可一键改回 PiP；
+        // - 通知权限未开：引导去系统通知设置页开启；
+        // - 系统 Live 提升权限未开：用 ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS 跳系统「实时更新」开关页。
+        AppDialog(
+            show = showLivePermissionDialog,
+            title = "Live 通知设置",
+            summary = when {
+                !QuickReturnLiveNotification.isSdkSupported ->
+                    "系统级 Live 通知（Live 更新）仅支持 Android 16 及以上。你仍可保留该选项，但在此系统上会直接打开官方 App；也可以改回画中画。"
+                !QuickReturnLiveNotification.areNotificationsEnabled(context) ->
+                    "需要开启通知权限才能在状态栏胶囊与通知栏显示快捷返回。点击下方按钮前往系统通知设置。"
+                else ->
+                    "需要允许 dotExpc 使用「实时更新 / Live 更新」（把通知提升到状态栏胶囊与锁屏）。点击下方按钮前往系统设置开启。"
+            },
+            onDismissRequest = { showLivePermissionDialog = false },
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (QuickReturnLiveNotification.isSdkSupported) {
+                    AppButton(
+                        label = if (QuickReturnLiveNotification.areNotificationsEnabled(context)) {
+                            "前往开启 Live 更新"
+                        } else {
+                            "前往开启通知权限"
+                        },
+                        onClick = {
+                            showLivePermissionDialog = false
+                            if (QuickReturnLiveNotification.areNotificationsEnabled(context)) {
+                                QuickReturnLiveNotification.openPromotionSettings(context)
+                            } else {
+                                QuickReturnLiveNotification.openAppNotificationSettings(context)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        kind = AppButtonKind.Primary,
+                    )
+                }
+                AppButton(
+                    label = "改用画中画(PiP)",
+                    onClick = {
+                        settings.selectQuickReturnMode(QuickReturnMode.PIP)
+                        showLivePermissionDialog = false
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                )
+                AppButton(
+                    label = "暂不处理",
+                    onClick = { showLivePermissionDialog = false },
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                 )
             }
         }

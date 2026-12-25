@@ -77,6 +77,16 @@ class AppSettings(context: Context) {
     var hideHomeEnabled by mutableStateOf(prefs.getBoolean(KEY_HIDE_HOME, false))
         private set
 
+    /** 打开身份码后的快捷返回方式：PiP 小窗或 Android 16+ Live 通知（默认 PiP）。 */
+    var quickReturnMode by mutableStateOf(
+        if (prefs.getString(KEY_QUICK_RETURN_MODE, QuickReturnMode.PIP.name) == QuickReturnMode.LIVE_NOTIFICATION.name) {
+            QuickReturnMode.LIVE_NOTIFICATION
+        } else {
+            QuickReturnMode.PIP
+        },
+    )
+        private set
+
     /** 是否已经为「身份码应用列表」权限弹过一次系统申请；拒绝后不再重复申请，仅首次使用功能时问一次。 */
     var identityListPermissionAsked by mutableStateOf(prefs.getBoolean(KEY_IDENTITY_LIST_ASKED, false))
         private set
@@ -143,6 +153,11 @@ class AppSettings(context: Context) {
         prefs.edit().putBoolean(KEY_HIDE_HOME, hideHomeEnabled).apply()
     }
 
+    fun selectQuickReturnMode(mode: QuickReturnMode) {
+        quickReturnMode = mode
+        prefs.edit().putString(KEY_QUICK_RETURN_MODE, mode.name).apply()
+    }
+
     fun acceptTerms() {
         termsAccepted = true
         prefs.edit().putBoolean(KEY_TERMS, true).apply()
@@ -168,6 +183,7 @@ class AppSettings(context: Context) {
         private const val KEY_ENDFIELD = "endfield_theme"
         private const val KEY_HEATMAP = "home_heatmap_enabled"
         private const val KEY_HIDE_HOME = "hide_home_enabled"
+        private const val KEY_QUICK_RETURN_MODE = "quick_return_mode"
         private const val KEY_TERMS = "terms_accepted"
         private const val KEY_IDENTITY_LIST_ASKED = "identity_list_permission_asked"
         private const val KEY_SMS_ASKED = "sms_permission_asked"

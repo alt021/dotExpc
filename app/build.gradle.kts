@@ -6,6 +6,8 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val appVersionName = "1.3.2"
+
 android {
     namespace = "com.dotexpc.app"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -17,9 +19,15 @@ android {
         applicationId = "com.dotexpc.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        // 1.3.0：内部版本号按 major*10000 + minor*100 + patch 同步为 10300
-        versionCode = 10300
-        versionName = "1.3.0"
+        // 内部版本号规则：Major 直接拼（不补位，到 10 自然占两位） + Minor 三位补零 + Patch 两位补零。
+        // 例：1.3.2 → 1 + 003 + 02 = 100302；1.3.0 → 1 + 003 + 00 = 100300。升级版本只需改 appVersionName。
+        val verParts = appVersionName.split('.')
+        versionCode = (
+            verParts.getOrElse(0) { "0" }.toInt().toString() +
+                verParts.getOrElse(1) { "0" }.toInt().toString().padStart(3, '0') +
+                verParts.getOrElse(2) { "0" }.toInt().toString().padStart(2, '0')
+            ).toInt()
+        versionName = appVersionName
     }
 
     buildTypes {

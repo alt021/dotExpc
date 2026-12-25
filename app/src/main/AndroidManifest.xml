@@ -6,6 +6,10 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <!-- 读取最近 7 天的短信以识别取件码（首次使用时申请；正文只在本机内存中识别，不上传）。 -->
     <uses-permission android:name="android.permission.READ_SMS" />
+    <!-- Android 13+ 运行时通知权限（仅 Live 通知模式用来显示快捷返回通知）。 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Android 16 Live Updates（实况通知）的非运行时权限：允许通知被系统提升为 Live 更新。 -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
 
     <!-- Android 11+ 的包可见性：允许查询哪些浏览器提供应用内浏览（Custom Tabs）服务。 -->
     <queries>
@@ -80,6 +84,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+
+        <!-- 只接收本应用自己的 PendingIntent 广播（关闭 Live 通知），不导出给外部应用。 -->
+        <receiver
+            android:name=".pip.QuickReturnDismissReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>

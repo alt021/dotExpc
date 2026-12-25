@@ -7,6 +7,7 @@ import android.net.Uri
 import android.widget.Toast
 import com.dotexpc.app.data.IdentityApp
 import com.dotexpc.app.data.IdentityApps
+import com.dotexpc.app.pip.QuickReturn
 import com.dotexpc.app.pip.QuickReturnPip
 
 /**
@@ -22,10 +23,11 @@ import com.dotexpc.app.pip.QuickReturnPip
  * 旧页面、把新深链重新交给路由页处理，从而直达身份码页面（与 pickupcode 的
  * TaobaoDeepLinkLauncher.buildDeepLinkIntent 同一套做法）。
  *
- * 只要系统允许本应用使用画中画，跳走时本应用会缩成一个「点击返回」的 PiP 小窗（快捷返回）；
- * Android 12+ 使用系统自动进入 PiP（任务切换时由系统缩窗），Android 8.0–11 先显式进入再跳转。
+ * 跳走时的「快捷返回」按用户在设置里选择的模式执行：
+ * - PiP：Android 12+ 使用系统自动进入画中画（Android 8.0–11 先显式进入再跳转）；
+ * - Live 通知（Android 16+）：发一条 Live 更新在状态栏胶囊 / 通知栏提供返回入口，本应用留在后台。
  */
-fun openIdentityCode(context: Context, app: IdentityApp) {
+fun openIdentityCode(context: Context, app: IdentityApp, appLabel: String = app.label) {
     // 已授权但该 App 实际未安装（入口本应隐藏，这里兜底）：不进入 PiP，也不打开浏览器。
     if (IdentityApps.hasPermission(context) && !IdentityApps.isInstalled(context, app)) {
         Toast.makeText(context, IDENTITY_NOT_OPENED_TOAST, Toast.LENGTH_SHORT).show()
@@ -41,17 +43,15 @@ fun openIdentityCode(context: Context, app: IdentityApp) {
             IdentityApp.DOUYIN -> openDouyin(context)
         }
         if (!opened) {
-            // 什么都没能打开：撤销预约的自动进入 PiP（已进入的话回到全屏），并提示。
-            QuickReturnPip.onLaunchFailed(context)
+            // 什么都没能打开：撤销预约的自动进入 PiP（已进入的话回到全屏）/ 撤掉 Live 通知，并提示。
+            QuickReturn.onLaunchFailed(context)
             Toast.makeText(context, IDENTITY_NOT_OPENED_TOAST, Toast.LENGTH_SHORT).show()
         } else if (!IdentityApps.hasPermission(context)) {
             // 未授权时无法确认是否真的安装，因此每次使用都提示确认。
             Toast.makeText(context, IDENTITY_NOT_OPENED_TOAST, Toast.LENGTH_SHORT).show()
         }
     }
-    // Android 12+ 由系统在任务切换时自动缩成 PiP，本应用直接在前台打开官方 App；
-    // Android 8.0–11 仍走「先进入 PiP、进入后再跳转」。细节见 QuickReturnPip.openWithQuickReturn。
-    QuickReturnPip.openWithQuickReturn(context) { launch() }
+    QuickReturn.openWithQuickReturn(context, appLabel) { launch() }
 }
 
 /** 未授权应用列表、或尝试拉起官方 App 失败时的统一提示。 */

@@ -2,6 +2,7 @@ package com.dotexpc.app
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.webkit.CookieManager
@@ -23,6 +24,7 @@ import androidx.core.view.WindowCompat
 import com.dotexpc.app.data.AppSettings
 import com.dotexpc.app.data.ThemeMode
 import com.dotexpc.app.pip.QuickReturnPip
+import com.dotexpc.app.pip.QuickReturnLiveNotification
 import com.dotexpc.app.ui.DotExpcApp
 import com.dotexpc.app.ui.PipReturnCard
 import com.dotexpc.app.ui.theme.DotExpcTheme
@@ -40,6 +42,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         settings = AppSettings(this)
+        // 进程已被回收后从 Live 通知重新点回来：同样立即撤掉通知。
+        if (QuickReturnLiveNotification.isReturnIntent(intent)) {
+            QuickReturnLiveNotification.dismiss(this)
+        }
 
         // 旧版本用 WebView 持有官方站点的登录态。新版本不再存储任何登录信息：
         // 启动时把升级前残留的 Cookie、WebView 存储、登录快照与旧登录凭据一并清掉。
@@ -92,6 +98,15 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (!isInPictureInPictureMode) QuickReturnPip.disarmAutoEnter(this)
+    }
+
+    /** 从 Live 通知卡片 / 状态栏胶囊 / 「返回 dotExpc」按钮点回本应用时，把 Live 通知撤掉。 */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (QuickReturnLiveNotification.isReturnIntent(intent)) {
+            QuickReturnLiveNotification.dismiss(this)
+        }
     }
 
     override fun onPictureInPictureModeChanged(

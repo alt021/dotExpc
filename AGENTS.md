@@ -40,7 +40,7 @@
 
 打开身份码的深链统一附加 `FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_CLEAR_TOP`（做法参考 [pickupcode](https://github.com/MashiroJKB/pickupcode) 的 DeepLink 启动逻辑）：官方 App 已在后台运行时，会清掉其路由页上方的旧页面并把深链重新交给路由页处理，从而重新按 `h5Url` 直达身份码页面，而不是只把旧任务切到前台。淘宝用 `taobao://…tbopen/index.html?h5Url=<官方身份码 H5>`；菜鸟身份码用 `tbopen://…?h5Url=<官方菜鸟身份码 H5>` 由淘宝 App 承载（失败才退回菜鸟 App 首页）；拼多多用 `pinduoduo://com.xunmeng.pinduoduo/mdkd/package`，并保留带 `tab=ID_CODE` 的旧入口；京东用 `openapp.jdmobile://virtual?params=…url=…convenient-h5.jd.com/identityCode…`（包名 `com.jingdong.app.mall`，失败退京东订单列表 `des=orderlist` 再退京东首页）；抖音没有单独公开的身份码页，用 `snssdk1128://ecom_order_list` 直达抖音商城订单列表（包名 `com.ss.android.ugc.aweme`），极速版用 `snssdk2329://ecom_order_list`（包名 `com.ss.android.ugc.aweme.lite`，也兼容以正版 scheme 拉起极速版），再退 `snssdk1128://wallet` 与 App 首页。深链都拉不起来时才退回对应官方 App 的首页；不指定包名的兜底深链只有在系统解析结果确实是该官方 App（拼多多 / 京东 / 抖音或极速版）时才启动。`<queries>` 也声明了京东、抖音、抖音极速版的包名与 `openapp.jdmobile` / `snssdk1128` / `snssdk2329` scheme。
 
-### 快捷返回（画中画）
+### 快捷返回（PiP 画中画 / Android 16 Live 通知，用户可二选一）
 
 通过本应用打开身份码时，本应用会借助 Android 原生的画中画（PiP）功能缩成一个小窗浮在官方 App 上方。
 小窗用启动器图标的蓝底铺满，中央是应用图标的快递盒和「点击返回」；返回使用系统画中画自带的「全屏」按钮（Android 12 起单击小窗即可看到），应用不再额外注册画中画动作按钮。
@@ -48,16 +48,22 @@
 每次点击身份码快捷入口都会重新走一遍打开对应第三方 App 的流程，同一进程内可以反复使用（Android 12+ 使用系统「自动进入画中画」：应用先在前台打开官方 App，由系统在任务切换时自动缩窗，因此不会被 Android 15/16 的后台启动限制拦截；Android 8.0–11 仍先显式进入画中画再跳转）。
 用「关闭」按钮或把画中画拖入关闭区域关掉小窗后，再次从桌面打开应用，身份码快捷入口仍然照常可用；从快捷入口以外的方式离开应用（例如按 Home 键）不会自动进入画中画。
 
-该能力默认开启，应用内没有开关。它只取决于系统：如果在系统设置里关闭了本应用的画中画权限，或设备不支持画中画，进入小窗前会自动停用，点击入口时直接打开官方 App。
+快捷返回有两种模式，用户在「选项 → 行为 → 快捷返回」里自由选用（`AppSettings.quickReturnMode` / `QuickReturnMode`：默认 `PIP`（画中画），或 `LIVE_NOTIFICATION`（Live 通知）；偏好键 `quick_return_mode`，`QuickReturn.currentMode(context)` 直接读 SharedPreferences 以跨 `AppSettings` 实例实时生效）：
+- **PiP 模式（默认）**：`QuickReturnPip` 保持原有行为——只取决于系统 PiP 支持与应用 PiP 权限，被系统关闭画中画权限或设备不支持时直接打开官方 App。
+- **Live 通知模式（Android 16 / API 36+，Google 官方 Live Updates）**：依据官方文档《Create live update notifications》（https://developer.android.com/develop/ui/views/notifications/live-update）与官方 `android/platform-samples` 实现，代码在 `app/src/main/kotlin/com/dotexpc/app/pip/QuickReturnLiveNotification.kt`（由 `QuickReturn.openWithQuickReturn` 按所选模式分流；`IdentityLauncher.openIdentityCode` 统一走 `QuickReturn`）：
+  - 权限：Manifest 声明非运行时权限 `POST_PROMOTED_NOTIFICATIONS` 与 Android 13+ 运行时权限 `POST_NOTIFICATIONS`；用 `NotificationManagerCompat.canPostPromotedNotifications()` 与 `areNotificationsEnabled()` 检查。
+  - 通知样式：`NotificationCompat` + `NotificationCompat.BigTextStyle`（无进度条，不用 `RemoteViews`、不设 groupSummary、不设 colorized(true)；收起态主文本不变、副文本 `点此返回`、右侧 `largeIcon` 为蓝底白快递盒与启动器软件图标一致，展开态主文本 `setBigContentTitle` 不变、副文本 `bigText = 点此返回dotExpc`；小图标直接用软件图标的快递盒矢量 `R.drawable.ic_parcel`），`setRequestPromotedOngoing(true)` + `setOngoing(true)` + `contentTitle`，渠道 `quick_return_live` 重要性为 `IMPORTANCE_DEFAULT`（非 MIN）；状态栏胶囊文字用 `setShortCriticalText("快捷返回")`（<7 字完整显示）。
+  - 流程：点身份码快捷入口时**在前台先发布 Live 更新**再拉起官方 App（避免 Android 15/16 后台启动限制 BAL），本应用不进入 PiP；状态栏胶囊、通知卡片或「返回 dotExpc」action 的 `contentIntent` 均用 `FLAG_ACTIVITY_SINGLE_TOP | CLEAR_TOP | REORDER_TO_FRONT` 拉起 `MainActivity`（`action = LIVE_RETURN`），`MainActivity.onNewIntent`（以及冷启动 `onCreate`）识别后自动 `cancel(NOTIFICATION_ID)` 撤掉通知；「关闭」action 与 `setDeleteIntent` 发给非导出的 `QuickReturnDismissReceiver` 只撤通知不拉应用（用户划掉后不自动重发）。
+  - 权限/版本缺失：不擅自替用户改偏好；`QuickReturn` 直接打开官方 App 不发半残通知。快捷返回设置项副文本始终只显示模式名（`画中画(PiP)` 或 `Live 通知`），切到 Live 通知且缺权限时会弹窗提示并支持跳转 `Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS`（携带 `Settings.EXTRA_APP_PACKAGE`，捕获 `ActivityNotFoundException` 退回 `ACTION_APP_NOTIFICATION_SETTINGS`）或系统通知设置页，也可一键改用 `画中画(PiP)`。
 
 ### 取件码
 
 取件码全部保存在本机；编辑、复制、标记已取、到期自动清理都在本机完成。
 添加取件码的入口在取件码页标题栏的右上角：点加号会弹出菜单，提供「手动添加」和「识别短信」两个选项；底栏右侧的悬浮按钮现在是身份码快捷入口，不再用于添加取件码。
-设置页（`OptionsScreen`）的每一项图标都从 `AppIcons` 取「填充 / 框线」两套并跟随「应用内图标样式」设置（`tabIconStyle`）切换：`ThemeFilled/ThemeOutline`（DarkMode）、`Style*`（Star）、`Background*`（Image）、`Quote*`（FormatQuote）、`LiquidGlassFilled/Outline`（BlurOn）、`HeatmapFilled/Outline`（GridView）、`CategoryFilled/Outline`（Category）、`HideHomeFilled/Outline`（VisibilityOff，隐藏主页）、`SmsFilled/Outline`（Sms，用于「自动归类设置」入口）、`About*`（Info）、`LicenseFilled/Outline`（Description）；「主页一言」行里的刷新图标是动作按钮，保持 `AppIcons.Refresh`（Refresh）。设置页两个分区改名为「外观」与「归类」；「归类」分区包含「分类模式」和「自动归类设置」（注释「配置自动归类关键词」）两项；「外观」分区还新增「隐藏主页」开关（见下）。
+设置页（`OptionsScreen`）的每一项图标都从 `AppIcons` 取「填充 / 框线」两套并跟随「应用内图标样式」设置（`tabIconStyle`）切换：`ThemeFilled/ThemeOutline`（DarkMode）、`Style*`（Star）、`Background*`（Image）、`Quote*`（FormatQuote）、`LiquidGlassFilled/Outline`（BlurOn）、`HeatmapFilled/Outline`（GridView）、`CategoryFilled/Outline`（Category）、`HideHomeFilled/Outline`（VisibilityOff，隐藏主页）、`SmsFilled/Outline`（Sms，用于「自动归类设置」入口）、`About*`（Info）、`LicenseFilled/Outline`（Description）；「主页一言」行里的刷新图标是动作按钮，保持 `AppIcons.Refresh`（Refresh）。设置页分区为「外观」「行为」「关于」：「行为」分区合并了「快捷返回」（标题固定「快捷返回」、图标固定用 Material 返回箭头 `AppIcons.Back` 不随选项变化、副文本只显示当前模式名称 `画中画(PiP)` 或 `Live 通知`）、「分类模式」和「自动归类设置」（注释「配置自动归类关键词」）；「外观」分区包含「隐藏主页」开关（见下）。
 
 分类有两种模式（`ClassifyMode`：`outbound` 按出库方式分类 / `location` 按存放地点分类，存 `sms_auto_classify/classify_mode`，缺省 outbound）：
-- 出库方式：固定类别 淘宝 / 拼多多 / 京东 / 抖音 + 未分类；可在「选项 → 归类 → 自动归类设置」为四个平台分别配关键词。
+- 出库方式：固定类别 淘宝 / 拼多多 / 京东 / 抖音 + 未分类；可在「选项 → 行为 → 自动归类设置」为四个平台分别配关键词。
 - 存放地点：**换行分隔不同分类，同一行内用空格分隔该分类的不同称呼（别名），每行第一个词作为该分类的显示名称**（`AutoClassify.parseLocationGroups` 解析为 `List<LocationGroup(canonical, keywords)>`）。例如用户输入 `地点1 地点1-alt1 地点1-alt2`（换行）`地点2 地点2-alt1`，App 中只显示「地点1」「地点2」两个分类（id `location:<小写首词>`、标题为首词 `canonical`），但短信全文包含「地点1-alt1」或「地点1-alt2」的取件码也会归入「地点1」；行内所有词（含首词自身）都参与匹配（忽略大小写）。空行忽略，首词相同（忽略大小写）的多行合并到第一次出现的组并合并别名；多组同时命中按行序取靠前者，都没命中进「未分类」。类别顺序即首词行序（旧版一行空格分隔多个地点的文本会被解析为一个「首词命名 + 同行别名」的单组，用户改成分行后即拆成多组）。
 - 两套关键词独立保存（`taobao_keywords` / `pdd_keywords` / `jd_keywords` / `douyin_keywords` 与 `location_keywords`），切换模式只写 `classify_mode`，不改写另一套配置。`ClassifySnapshot` 只携带当前模式那一套配置；`AutoClassify` 的 `classify`（平台）与 `matchLocation`（地点关键词）各自负责归类。取件码的 `PickupCode.category` 是分类 id（出库方式为 `Platform.id`，地点为 `location:<关键词>`，未分类 `unclassified`）；旧数据的 `platform` 字段仍被读取，保存时也继续写一份（地点/未知类别折为 unclassified 以兼容旧版）。
 - 切换分类模式会立即 `pickups.reclassify(store.snapshot())`：按新模式的设置重新分类全部取件码（未被关键词命中的进未分类），现有分类信息会被覆盖。取件码页右上角加号左侧有「整理」按钮（`AppIcons.CategoryFilled`，与设置里「分类模式」同一颗图标），点击弹出「确认整理取件码？」/「将按照自动分类设置整理取件码，现有分类信息将会丢失」的确认框，确定后做同样的一次重新分类。
@@ -85,7 +91,7 @@
 
 每次打开应用（回到前台）时，应用会读取本机最近 7 天的短信收件箱，从中识别 `XX-X-XXXX` 三段式取件码，或 6 位纯数字取件码，并尝试识别该快递的取件地点（如「石家庄学院南校区菜鸟驿站」「石家庄学院物流中心」）。
 - 只认带取件语义（取件码 / 取货码 / 取件 / 驿站 / 快递柜 / 代收点 / 快递服务中心等）的短信；验证码短信、订单号、日期时间、电话号码不会被当成取件码。一条短信里有多个取件码时会全部识别。
-- 自动识别到的取件码按当前分类模式归类（见上文「取件码」的分类说明）：出库方式模式在「选项 → 归类 → 自动归类设置」（说明文字「配置自动归类关键词」）里为淘宝、拼多多、京东、抖音填写关键词（空格分隔，忽略大小写），同时命中按 淘宝 → 拼多多 → 京东 → 抖音 取靠前者；存放地点模式在同一个「归类」页只显示一个多行输入框，**换行新建分类、行内空格分隔同一分类的不同称呼（别名）、行首词作为分类显示名**（组内任一称呼命中即归入该首词类别，同时命中多组取行序靠前者）。都没命中的进「未分类」。关键词输入即保存，下次识别短信时生效（归类时用整条短信正文 `classify.classifyText(message.body)` 匹配，整理已有取件码时用 `location + note` 匹配）。识别到的取件地点默认填入备注字段（备注最多 20 字；更长的地点会截断，完整地点仍显示在取件码下方）；已存在的码不会重复添加，也不会改动你编辑过的备注或已取状态。
+- 自动识别到的取件码按当前分类模式归类（见上文「取件码」的分类说明）：出库方式模式在「选项 → 行为 → 自动归类设置」（说明文字「配置自动归类关键词」）里为淘宝、拼多多、京东、抖音填写关键词（空格分隔，忽略大小写），同时命中按 淘宝 → 拼多多 → 京东 → 抖音 取靠前者；存放地点模式在同一个「归类」页只显示一个多行输入框，**换行新建分类、行内空格分隔同一分类的不同称呼（别名）、行首词作为分类显示名**（组内任一称呼命中即归入该首词类别，同时命中多组取行序靠前者）。都没命中的进「未分类」。关键词输入即保存，下次识别短信时生效（归类时用整条短信正文 `classify.classifyText(message.body)` 匹配，整理已有取件码时用 `location + note` 匹配）。识别到的取件地点默认填入备注字段（备注最多 20 字；更长的地点会截断，完整地点仍显示在取件码下方）；已存在的码不会重复添加，也不会改动你编辑过的备注或已取状态。
 - 首次使用时会申请「读取短信」权限（`READ_SMS`）；拒绝后不再自动弹窗。之后可随时在取件码页点右上角的加号，在弹出菜单里选「识别短信」：未授权会再申请一次权限，已授权则立即重新读取一次并提示新识别的数量。不授权时应用的其他功能不受影响。
 - 防重复导入：每条短信正文先做 MD5 摘要，识别出取件码的短信摘要会存在本机（`sms_import_history`，只存摘要不存正文）并保留 14 天；之后每次同步先把读到的短信做 MD5 并与摘要库比对，已存在的整条跳过。因此即使删除了某个取件码，只要对应短信的摘要在 14 天有效期内，就不会被再次导入；摘要过期后自动清理。
 - 短信正文只在内存中参与识别，不上传、不写入应用存储；落盘的只有识别出的取件码、地点，以及已导入短信的 MD5 摘要。
@@ -105,5 +111,7 @@
 旧版本曾使用的 WebView Cookie、登录态加密快照与密钥在升级后的首次启动中会被一次性清除。
 
 ## 使用方式
+
+内部版本号（`versionCode`）计算规则：**Major 原样拼接（不补位，升到 10 后直接占两位） + Minor 三位补零 + Patch 两位补零**。例如 `1.3.2` → `1` + `003` + `02` = `100302`（`1.3.0` → `100300`）。定义在 `app/build.gradle.kts` 的 `appVersionName`，`versionCode` 与 `versionName` 都由它自动计算/赋值，升级版本时只改 `appVersionName` 一处即可。
 
 敬请前往GitHub Release页面下载最新版本的APP安装包使用
