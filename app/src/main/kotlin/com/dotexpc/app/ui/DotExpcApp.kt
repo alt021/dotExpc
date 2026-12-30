@@ -8,6 +8,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
@@ -16,11 +20,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -31,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -46,22 +53,27 @@ import com.dotexpc.app.data.syncSmsPickups
 import com.dotexpc.app.ui.about.AboutScreen
 import com.dotexpc.app.ui.about.LicensesScreen
 import com.dotexpc.app.ui.component.AppTab
-import com.dotexpc.app.ui.component.EndfieldTabBar
-import com.dotexpc.app.ui.component.FloatingTabBar
+import com.dotexpc.app.ui.component.AppIcons
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import com.dotexpc.app.ui.component.IdentityDockButton
 import com.dotexpc.app.ui.component.IdentityDockTray
+import com.dotexpc.app.ui.component.LocalBlurEnabled
+import androidx.compose.runtime.CompositionLocalProvider
 import com.dotexpc.app.ui.component.rememberIdentityVisibility
 import com.dotexpc.app.ui.options.AutoClassifyScreen
 import com.dotexpc.app.ui.developer.DeveloperScreen
 import com.dotexpc.app.ui.home.HomeScreen
 import com.dotexpc.app.ui.options.OptionsScreen
 import com.dotexpc.app.ui.pickup.PickupScreen
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.isRenderEffectSupported
 import kotlin.random.Random
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.glass.GlassNavigationBar
+import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
+import top.yukonga.miuix.kmp.glass.GlassNavigationItem
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.nav.core.NavBackStack
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
@@ -167,7 +179,11 @@ fun DotExpcApp(
     val swipeBack = if (rtl) NavSwipeDirection.RightToLeft else NavSwipeDirection.LeftToRight
     // 同意过就不再出现；只有点过「同意并继续」才会写入。
     var showTerms by rememberSaveable { mutableStateOf(!settings.termsAccepted) }
+    // 全局模糊开关：设置「启用模糊」关闭或系统不支持时，所有页面的顶栏/底栏/按钮都不启用模糊采样，
+    // 顶栏自动退化为 surface 色渐变阴影带，保证标题在渐变之上的可读性。
+    val globalBlurEnabled = settings.liquidTabBar && AppSettings.isLiquidGlassSupportedSdk && isRuntimeShaderSupported()
 
+    CompositionLocalProvider(LocalBlurEnabled provides globalBlurEnabled) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MiuixTheme.colorScheme.surface,
@@ -200,6 +216,7 @@ fun DotExpcApp(
                 AboutScreen(
                     onClose = { backStack.popTop() },
                     onOpenDeveloper = { backStack.add(Route.Developer) },
+                    blurEnabled = globalBlurEnabled,
                 )
             }
 
@@ -217,8 +234,6 @@ fun DotExpcApp(
             entry<Route.Developer>(swipeDismiss = swipeBack) {
                 DeveloperScreen(
                     onClose = { backStack.popTop() },
-                    endfieldTheme = settings.endfieldTheme,
-                    onToggleEndfieldTheme = { settings.toggleEndfieldTheme() },
                     onReopenTerms = {
                         settings.resetTerms()
                         showTerms = true
@@ -235,6 +250,7 @@ fun DotExpcApp(
                 showTerms = false
             },
         )
+    }
     }
 }
 
@@ -280,35 +296,32 @@ private fun MainScreen(
     // 底栏按钮在根布局里的实际位置，供展开的托盘右缘/下缘精确对齐。
     var identityDockBounds by remember { mutableStateOf<Rect?>(null) }
     // 切换标签页时收起托盘，避免展开的遮罩挡住新页面。
+    val optionsScroll = rememberScrollState()
+    val optionsBehavior = MiuixScrollBehavior(canScroll = com.dotexpc.app.ui.component.rememberCanScrollLambda(androidx.compose.runtime.rememberUpdatedState({ optionsScroll.maxValue > 0 })))
     val selectedTab = tabs[pagerState.settledPage.coerceIn(tabs.indices)]
     LaunchedEffect(selectedTab) {
         lastSelectedTab = selectedTab
         identityDockExpanded = false
     }
-    // 选项页的滚动状态提到这里，切回选项页时才能把它复位到顶部。
-    val optionsScroll = rememberScrollState()
-    val optionsBehavior = MiuixScrollBehavior()
+    val blurEnabled = settings.liquidTabBar && AppSettings.isLiquidGlassSupportedSdk && isRuntimeShaderSupported()
+    val surfaceColor = MiuixTheme.colorScheme.surface
+    // 底栏专用采样层：包住整个 HorizontalPager 内容（官方 CompactScreenLayout 做法），
+    // 录制的始终是当前画面；各页顶栏仍使用各自页面内部的 LayerBackdrop。
+    val navBackdrop = rememberLayerBackdrop(onDrawUnderlay = { drawRect(surfaceColor) })
 
-    // 液态玻璃底栏采样的是页面内容；旧系统没有 RenderEffect，退回普通胶囊。
-    val backdrop = rememberLayerBackdrop()
-    // 终末地皮肤是平面细线风格，玻璃底栏会让整块发糊，直接关闭。
-    val glassTabs = settings.liquidTabBar && AppSettings.isLiquidGlassSupportedSdk &&
-        isRenderEffectSupported() && !settings.endfieldTheme
-
-    // 根页按返回时先退回第一个标签。
     BackHandler(enabled = isTopLevel && pagerState.settledPage != 0) {
         scope.launch { pagerState.scrollToPage(0) }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        HorizontalPager(
-            state = pagerState,
-            // 玻璃层只记录它之后的绘制，页面本身透明，所以表面色画在 layerBackdrop 里面。
+    Box(modifier = Modifier.fillMaxSize().background(surfaceColor)) {
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (glassTabs) Modifier.layerBackdrop(backdrop) else Modifier)
-                .background(MiuixTheme.colorScheme.surface),
-            // 三个标签页都轻量（纯 Compose），常驻可以避免来回切换时重建滚动位置。
+                .then(if (blurEnabled) Modifier.layerBackdrop(navBackdrop) else Modifier),
+        ) {
+            HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize(),
             beyondViewportPageCount = tabs.lastIndex,
             flingBehavior = PagerDefaults.flingBehavior(
                 state = pagerState,
@@ -317,12 +330,14 @@ private fun MainScreen(
         ) { page ->
             key(tabs[page]) {
                 when (tabs[page]) {
-                    AppTab.HOME -> HomeScreen(
-                        settings = settings,
-                        hitokoto = hitokoto,
-                        pickups = pickups,
-                        heatmapSeed = homeHeatmapSeed,
-                    )
+                    AppTab.HOME -> Box(modifier = Modifier.fillMaxSize().background(surfaceColor)) {
+                        HomeScreen(
+                            settings = settings,
+                            hitokoto = hitokoto,
+                            pickups = pickups,
+                            heatmapSeed = homeHeatmapSeed,
+                        )
+                    }
 
                     AppTab.PICKUP -> PickupScreen(
                         pickups = pickups,
@@ -343,84 +358,81 @@ private fun MainScreen(
                 }
             }
         }
-
-        // 底栏右侧的动作：身份码快捷入口（展开/收起托盘）。它不依赖当前标签页，三页共用。
-        // 普通主题是 Miuix 普通 FAB 的默认 60dp 圆形按钮；终末地底栏格子是 52dp，按钮也收成 52dp。
-        // 开启液态玻璃底栏时，按钮与托盘都改用 AndroidLiquidGlass 的玻璃样式（与底栏共用 backdrop）。
-        val identityDockAction: (@Composable () -> Unit)? = if (showIdentityDock) {
-            {
-                IdentityDockButton(
-                    expanded = identityDockExpanded,
-                    onClick = { identityDockExpanded = !identityDockExpanded },
-                    size = if (settings.endfieldTheme) 52.dp else 60.dp,
-                    onBoundsChanged = { identityDockBounds = it },
-                    // 液态玻璃底栏开启时，身份码按钮用同一张 backdrop 走 AndroidLiquidGlass 的玻璃样式。
-                    backdrop = if (glassTabs) backdrop else null,
-                    // 隐藏主页模式：按钮作为底栏第二个自定义选项（普通 / 玻璃圆角矩形，终末地切角方块）；
-                    // 未启用时保持原来的普通圆形 FAB / 终末地切角方块。
-                    docked = hideHome,
-                )
-            }
-        } else {
-            null
         }
 
-        // 「隐藏主页」模式重制：不另画一套底栏——仍是默认的 FloatingTabBar / EndfieldTabBar 样式，
-        // 三格为「取件码 / 第二个自定义选项（展开托盘按钮）/ 选项」。中间是选项但不是页面：
-        // 左右滑动不会停到它（页面只有取件码、选项两页），拖动指示块经过它也不会激活它，
-        // 点它的按钮只展开 / 收起托盘、不切页；取件码与选项两个标签照常可点击、可拖动切换。
-        val middleIdentity: (@Composable () -> Unit)? = if (hideHome && showIdentityDock) {
-            { identityDockAction?.invoke() }
-        } else {
-            null
-        }
-        // 选项在「隐藏主页」时下标是 1（取件码 0），默认时是 2（主页 0 / 取件码 1 / 选项 2）。
-        val selectTab: (AppTab) -> Unit = { target ->
-            val index = tabs.indexOf(target)
-            if (index >= 0) scope.launch { pagerState.scrollToPage(index) }
-        }
-        // 开关切换会改变标签数量：整只底栏按 hideHome 重建，保证拖动动画、指针处理器、
-        // 玻璃 backdrop 全是新一套，不会残留旧 tab 列表 / 旧 pagerState 导致点不动。
-        key(hideHome) {
-            if (settings.endfieldTheme) {
-                EndfieldTabBar(
-                    selected = selectedTab,
-                    // 切页不做转场动画，直接跳到目标页。
-                    onSelect = { target -> scope.launch { pagerState.scrollToPage(tabs.indexOf(target)) } },
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                    // 隐藏主页时展开托盘按钮作为中间的第二个选项，不再占右侧独立格。
-                    action = if (hideHome) null else identityDockAction,
-                    customMiddleTab = hideHome,
-                    middleAction = middleIdentity,
-                )
-            } else {
-                FloatingTabBar(
-                    selected = selectedTab,
-                    iconStyle = settings.tabIconStyle,
-                    // 切页不做转场动画，直接跳到目标页。
-                    onSelect = selectTab,
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                    backdrop = if (glassTabs) backdrop else null,
-                    // 隐藏主页时展开托盘按钮作为胶囊中间的第二个选项，胶囊不再为右侧动作让位。
-                    action = if (hideHome) null else identityDockAction,
-                    customMiddleTab = hideHome,
-                    middleAction = middleIdentity,
-                    // 隐藏主页：把展开按钮作为胶囊内部的一格放进底栏同一棵子树，
-                    // 和胶囊材质、橡皮筋位移、按压缩放作为同一个整体渲染动画。
-                )
+        var navSelectedIndex by remember { mutableStateOf(pagerState.currentPage.coerceIn(tabs.indices)) }
+        LaunchedEffect(pagerState.settledPage, tabs.size) {
+            if (pagerState.currentPage == pagerState.settledPage) {
+                navSelectedIndex = pagerState.settledPage.coerceIn(tabs.indices)
             }
         }
+        val navItems = tabs.map { tab ->
+            val filled = settings.tabIconStyle == com.dotexpc.app.data.TabIconStyle.Filled
+            val icon = when (tab) {
+                AppTab.HOME -> if (filled) AppIcons.HomeFilled else AppIcons.HomeOutline
+                AppTab.PICKUP -> if (filled) AppIcons.PickupFilled else AppIcons.PickupOutline
+                AppTab.OPTIONS -> if (filled) AppIcons.SettingsFilled else AppIcons.SettingsOutline
+            }
+            GlassNavigationItem(
+                icon = icon,
+                label = when (tab) {
+                    AppTab.HOME -> "主页"
+                    AppTab.PICKUP -> "取件码"
+                    AppTab.OPTIONS -> "选项"
+                },
+                contentDescription = when (tab) {
+                    AppTab.HOME -> "主页"
+                    AppTab.PICKUP -> "取件码"
+                    AppTab.OPTIONS -> "选项"
+                },
+            )
+        }
 
-        // 展开的托盘浮在底栏上方；点托盘外空白处收起（托盘内部自己处理），点图标则打开官方 App。
-        // 隐藏主页模式下托盘在底栏正上方水平居中、自下而上浮现；默认仍是右侧锚点 + 向右展开。
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(start = 24.dp, end = 24.dp, bottom = 16.dp),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            key(hideHome) {
+                GlassNavigationBar(
+                    items = navItems,
+                    selectedIndex = navSelectedIndex,
+                    onSelect = { index ->
+                        navSelectedIndex = index
+                        scope.launch { pagerState.scrollToPage(index) }
+                    },
+                    backdrop = if (blurEnabled) navBackdrop else null,
+                    modifier = Modifier.widthIn(
+                        max = GlassNavigationBarDefaults.maxWidth(tabs.size) +
+                            GlassNavigationBarDefaults.Height +
+                            GlassNavigationBarDefaults.ActionSpacing,
+                    ),
+                    capsuleMaxWidth = GlassNavigationBarDefaults.maxWidth(tabs.size),
+                    defaultWindowInsetsPadding = true,
+                    trailingAction = if (showIdentityDock) {
+                        {
+                            IdentityDockButton(
+                                expanded = identityDockExpanded,
+                                onClick = { identityDockExpanded = !identityDockExpanded },
+                                miuixBackdrop = if (blurEnabled) navBackdrop else null,
+                                onBoundsChanged = { identityDockBounds = it },
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                )
+            }
+        }
+
         if (showIdentityDock) {
             IdentityDockTray(
                 expanded = identityDockExpanded,
                 onDismiss = { identityDockExpanded = false },
                 appOrder = identityApps,
                 anchorBounds = identityDockBounds,
-                backdrop = if (glassTabs) backdrop else null,
-                centeredAboveBar = hideHome,
             )
         }
     }

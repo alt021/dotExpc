@@ -18,6 +18,8 @@ object QuickReturn {
 
     /** 直接读 SharedPreferences：设置页与身份码点击处可能持有不同的 AppSettings 实例，读文件保证实时一致。 */
     fun currentMode(context: Context): QuickReturnMode {
+        // Android 16 以下不支持 Live 更新（实况通知）：无论历史偏好里存过什么，一律使用画中画。
+        if (!QuickReturnLiveNotification.isSdkSupported) return QuickReturnMode.PIP
         val name = context.applicationContext
             .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(KEY_QUICK_RETURN_MODE, QuickReturnMode.PIP.name)

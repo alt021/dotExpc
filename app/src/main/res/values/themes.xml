@@ -1,6 +1,6 @@
 <resources>
     <!--
-      Miuix 自带 Compose 主题（MiuixTheme），这里只需要一个不带 ActionBar 的
+      界面主题由 Compose 的 MiuixTheme 接管，这里只需要一个不带 ActionBar 的
       平台主题打好底，避免 Activity 顶部多出一条原生标题栏。
     -->
     <style name="Theme.dotExpc" parent="android:Theme.Material.Light.NoActionBar">

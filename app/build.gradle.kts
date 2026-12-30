@@ -6,22 +6,28 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-val appVersionName = "1.3.2"
+val appVersionName = "1.3.6-rc1"
 
 android {
     namespace = "com.dotexpc.app"
-    compileSdk = libs.versions.compileSdk.get().toInt()
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     // 显式锁定 build-tools：避免 AGP 按自己的默认值去下载我们没装的版本
     buildToolsVersion = libs.versions.buildTools.get()
 
     defaultConfig {
         applicationId = "com.dotexpc.app"
-        minSdk = libs.versions.minSdk.get().toInt()
+        minSdk = 24
         targetSdk = libs.versions.targetSdk.get().toInt()
         // 内部版本号规则：Major 直接拼（不补位，到 10 自然占两位） + Minor 三位补零 + Patch 两位补零。
         // 例：1.3.2 → 1 + 003 + 02 = 100302；1.3.0 → 1 + 003 + 00 = 100300。升级版本只需改 appVersionName。
-        val verParts = appVersionName.split('.')
+        // 预发布后缀（如 -rc1）只体现在 versionName，不参与内部版本号计算。
+        val baseVersion = appVersionName.substringBefore('-')
+        val verParts = baseVersion.split('.')
         versionCode = (
             verParts.getOrElse(0) { "0" }.toInt().toString() +
                 verParts.getOrElse(1) { "0" }.toInt().toString().padStart(3, '0') +
@@ -86,10 +92,9 @@ dependencies {
 
     implementation(libs.miuix.ui)
     implementation(libs.miuix.nav)
-    implementation(libs.miuix.shader)
-
-    implementation(libs.backdrop)
-    implementation(libs.kyant.shapes)
+    implementation(libs.miuix.blur)
+    implementation(libs.miuix.glass)
+    implementation(libs.miuix.preference)
 
     debugImplementation(libs.compose.ui.tooling)
 }

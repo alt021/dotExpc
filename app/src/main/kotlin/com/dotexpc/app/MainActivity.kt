@@ -1,9 +1,7 @@
 package com.dotexpc.app
 
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Bundle
 import android.webkit.CookieManager
 import android.webkit.WebStorage
@@ -75,7 +73,6 @@ class MainActivity : ComponentActivity() {
 
             DotExpcTheme(
                 colorSchemeMode = settings.themeMode.toColorSchemeMode(),
-                endfield = settings.endfieldTheme,
             ) {
                 // 应用界面始终保留在组合里，进入小窗只是盖上一张蓝底返回卡片，
                 // 回来时当前页、滚动位置等状态都还在，不会被重置。
@@ -127,8 +124,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        // 图标只在离开应用时换：桌面此时才看得到图标，也避免前台禁用当前任务的启动入口。
-        applyLauncherIcon(settings.endfieldTheme)
     }
 
     /**
@@ -174,23 +169,6 @@ class MainActivity : ComponentActivity() {
         }
 
         flags.edit().putBoolean(KEY_ERASED, true).apply()
-    }
-
-    /**
-     * 启动器图标跟随终末地主题：两个 activity-alias 只差图标，启用其中一个即可。
-     * 只在状态不一致时写入，避免每次启动都让桌面重新加载图标。
-     */
-    private fun applyLauncherIcon(endfield: Boolean) {
-        val active = ComponentName(this, "$packageName.Launcher${if (endfield) "Endfield" else "Miuix"}")
-        val inactive = ComponentName(this, "$packageName.Launcher${if (endfield) "Miuix" else "Endfield"}")
-        setComponentState(active, PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
-        setComponentState(inactive, PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
-    }
-
-    private fun setComponentState(component: ComponentName, state: Int) {
-        val manager = packageManager
-        if (manager.getComponentEnabledSetting(component) == state) return
-        manager.setComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP)
     }
 
     private companion object {

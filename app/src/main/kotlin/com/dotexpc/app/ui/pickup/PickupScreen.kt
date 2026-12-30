@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CutCornerShape
@@ -69,14 +70,9 @@ import com.dotexpc.app.ui.component.AppCheckbox
 import com.dotexpc.app.ui.component.AppDialog
 import com.dotexpc.app.ui.component.AppIcons
 import com.dotexpc.app.ui.component.AppTextButton
-import com.dotexpc.app.ui.component.AppTopBar
-import com.dotexpc.app.ui.component.ClickAnchoredPositionProvider
+import com.dotexpc.app.ui.component.HyperOsPage
+import com.dotexpc.app.ui.component.AppBarIconButton
 import com.dotexpc.app.ui.component.appScrollBehavior
-import com.dotexpc.app.ui.component.trackPressX
-import com.dotexpc.app.ui.theme.Ef
-import com.dotexpc.app.ui.theme.LocalEfColors
-import com.dotexpc.app.ui.theme.LocalEndfield
-import top.yukonga.miuix.kmp.basic.DropdownArrowEndAction
 import top.yukonga.miuix.kmp.basic.DropdownImpl
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -85,6 +81,7 @@ import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
+import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.overlay.OverlayListPopup
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -95,13 +92,11 @@ fun PickupScreen(
     /** 与设置页 / 归类页共用的归类配置（分类模式、两套关键词）。 */
     classifyStore: AutoClassifyStore,
     modifier: Modifier = Modifier,
+    onBackdropAvailable: ((top.yukonga.miuix.kmp.blur.LayerBackdrop) -> Unit)? = null,
 ) {
     val colors = MiuixTheme.colorScheme
-    val endfield = LocalEndfield.current
-    val ef = LocalEfColors.current
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
-    val scrollBehavior = MiuixScrollBehavior()
 
     var showEditor by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<PickupCode?>(null) }
@@ -110,17 +105,12 @@ fun PickupScreen(
     var draftCategoryId by remember { mutableStateOf(Platform.TAOBAO.id) }
     var draftNote by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    var showPlatformMenu by remember { mutableStateOf(false) }
-    val platformTapX = remember { mutableFloatStateOf(0f) }
-    val platformAnchor = remember { ClickAnchoredPositionProvider(platformTapX) }
     // 当前分类模式与关键词（归类页的配置）。分类模式变化或关键词增删时，这里的类别列表随之变化。
     val classifySnapshot = classifyStore.snapshot()
     var showTidyConfirm by remember { mutableStateOf(false) }
 
     // 右上角加号的 popup：手动添加 / 识别短信。
     var showAddMenu by remember { mutableStateOf(false) }
-    val addTapX = remember { mutableFloatStateOf(0f) }
-    val addAnchor = remember { ClickAnchoredPositionProvider(addTapX) }
     val scope = rememberCoroutineScope()
     var smsBusy by remember { mutableStateOf(false) }
     // 识别短信：已授权则立即读最近 7 天短信并导入「未分类」；未授权先申请一次 READ_SMS。
@@ -176,7 +166,6 @@ fun PickupScreen(
         showEditor = false
         editing = null
         error = null
-        showPlatformMenu = false
         focusManager.clearFocus()
     }
 
@@ -212,75 +201,65 @@ fun PickupScreen(
         pendingDelete = null
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            AppTopBar(
-                title = "取件码",
-                en = "PICKUPS",
-                scrollBehavior = scrollBehavior,
-                // 标题栏右侧：加号左边是「整理」按钮（按当前归类设置重新分类全部取件码），
-                // 加号弹出 popup，提供「手动添加」和「识别短信」两个选项。
-                actions = {
-                    // 与设置里「分类模式」同一颗图标（Category），示意按分类设置整理。
-                    IconButton(onClick = { showTidyConfirm = true }) {
-                        Icon(
-                            imageVector = AppIcons.CategoryFilled,
-                            modifier = Modifier.size(24.dp),
-                            contentDescription = "整理取件码",
-                            tint = if (endfield) ef.ink else colors.onSurface,
+    val listState = rememberLazyListState()
+    val scrollBehavior = MiuixScrollBehavior(canScroll = { listState.canScrollForward || listState.canScrollBackward })
+    HyperOsPage(
+        title = "取件码",
+        modifier = modifier,
+        onBackdropAvailable = onBackdropAvailable,
+        canScroll = { listState.canScrollForward || listState.canScrollBackward },
+        actions = {
+            AppBarIconButton(
+                onClick = { showTidyConfirm = true },
+                icon = AppIcons.CategoryFilled,
+                contentDescription = "整理取件码",
+            )
+            Box {
+                AppBarIconButton(
+                    onClick = { showAddMenu = true },
+                    icon = AppIcons.Add,
+                    contentDescription = "添加取件码",
+                )
+                OverlayListPopup(
+                    show = showAddMenu,
+                    onDismissRequest = { showAddMenu = false },
+                ) {
+                    ListPopupColumn {
+                        DropdownImpl(
+                            text = "手动添加",
+                            optionSize = 2,
+                            isSelected = false,
+                            index = 0,
+                            onSelectedIndexChange = {
+                                showAddMenu = false
+                                openEditor(null, classifySnapshot.defaultCategoryId)
+                            },
+                        )
+                        DropdownImpl(
+                            text = if (smsBusy) "识别短信…" else "识别短信",
+                            optionSize = 2,
+                            isSelected = false,
+                            index = 1,
+                            onSelectedIndexChange = {
+                                showAddMenu = false
+                                if (SmsPickup.hasPermission(context)) {
+                                    runSmsSync()
+                                } else {
+                                    smsLauncher.launch(SmsPickup.PERMISSION)
+                                }
+                            },
                         )
                     }
-                    Box(Modifier.trackPressX(addTapX)) {
-                        IconButton(onClick = { showAddMenu = true }) {
-                            Icon(
-                                imageVector = AppIcons.Add,
-                                modifier = Modifier.size(24.dp),
-                                contentDescription = "添加取件码",
-                                tint = if (endfield) ef.ink else colors.onSurface,
-                            )
-                        }
-                        OverlayListPopup(
-                            show = showAddMenu,
-                            popupPositionProvider = addAnchor,
-                            onDismissRequest = { showAddMenu = false },
-                        ) {
-                            ListPopupColumn {
-                                DropdownImpl(
-                                    text = "手动添加",
-                                    optionSize = 2,
-                                    isSelected = false,
-                                    index = 0,
-                                    onSelectedIndexChange = {
-                                        showAddMenu = false
-                                        openEditor(null, classifySnapshot.defaultCategoryId)
-                                    },
-                                )
-                                DropdownImpl(
-                                    text = if (smsBusy) "识别短信…" else "识别短信",
-                                    optionSize = 2,
-                                    isSelected = false,
-                                    index = 1,
-                                    onSelectedIndexChange = {
-                                        showAddMenu = false
-                                        if (SmsPickup.hasPermission(context)) {
-                                            runSmsSync()
-                                        } else {
-                                            smsLauncher.launch(SmsPickup.PERMISSION)
-                                        }
-                                    },
-                                )
-                            }
-                        }
-                    }
-                },
-            )
-
+                }
+            }
+        },
+    ) { contentMod, topPadding, behavior ->
+        Box(modifier = contentMod) {
             if (pickups.codes.isEmpty()) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .padding(bottom = 100.dp),
+                        .fillMaxSize()
+                        .padding(top = topPadding.calculateTopPadding(), bottom = 100.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -292,16 +271,16 @@ fun PickupScreen(
                 }
             } else {
                 LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .appScrollBehavior(scrollBehavior),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 200.dp),
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = topPadding.calculateTopPadding(),
+                        bottom = 140.dp,
+                    ),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    // 分组顺序：当前分类模式下的类别（出库方式：四个平台；地点：用户关键词）在前，
-                    // 「未分类」始终最后；若某条取件码的分类已不在当前配置里（比如关键词被删了），
-                    // 也给它一个分组，保证任何取件码都不会被藏起来。
                     val configured = classifySnapshot.allCategories
                     val configuredIds = configured.mapTo(HashSet()) { it.id }
                     val leftovers = pickups.codes
@@ -330,9 +309,7 @@ fun PickupScreen(
                 }
             }
         }
-
     }
-
 
     AppBottomSheet(
         show = showEditor,
@@ -357,58 +334,20 @@ fun PickupScreen(
                 },
                 label = "取件码，如 8-3-2048 或 010953",
                 singleLine = true,
-                cornerRadius = if (endfield) 0.dp else TextFieldDefaults.CornerRadius,
+                cornerRadius = TextFieldDefaults.CornerRadius,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
             )
 
-            // 下拉锚点必须和弹层在同一个布局节点里，否则菜单会从别处弹出。
-            Box {
-                val platformShape = if (endfield) {
-                    CutCornerShape(bottomEnd = Ef.cutButton)
-                } else {
-                    RoundedCornerShape(16.dp)
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .trackPressX(platformTapX)
-                        .clip(platformShape)
-                        .then(if (endfield) Modifier.border(Ef.hairline, ef.rule, platformShape) else Modifier)
-                        .background(if (endfield) ef.panel else colors.secondaryContainer)
-                        .clickable { showPlatformMenu = true }
-                        .padding(horizontal = 16.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = categoryTitle(classifySnapshot, draftCategoryId),
-                        style = MiuixTheme.textStyles.main,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    DropdownArrowEndAction(actionColor = colors.onSurfaceVariantSummary)
-                }
-                OverlayListPopup(
-                    show = showPlatformMenu,
-                    popupPositionProvider = platformAnchor,
-                    onDismissRequest = { showPlatformMenu = false },
-                ) {
-                    ListPopupColumn {
-                        // 出库方式模式：淘宝 / 拼多多 / 京东 / 抖音 / 未分类；
-                        // 存放地点模式：用户配置的每个关键词各一个类别 + 未分类。
-                        classifySnapshot.allCategories.forEachIndexed { index, category ->
-                            DropdownImpl(
-                                text = category.title,
-                                optionSize = classifySnapshot.allCategories.size,
-                                isSelected = category.id == draftCategoryId,
-                                index = index,
-                                onSelectedIndexChange = { selected ->
-                                    draftCategoryId = classifySnapshot.allCategories[selected].id
-                                    showPlatformMenu = false
-                                },
-                            )
-                        }
-                    }
-                }
-            }
+            // 官方 OverlayDropdownPreference：自带起始标签、当前选中值与下拉动画
+            val catList = classifySnapshot.allCategories
+            val catIndex = catList.indexOfFirst { it.id == draftCategoryId }.coerceAtLeast(0)
+            OverlayDropdownPreference(
+                title = "分类",
+                items = catList.map { it.title },
+                selectedIndex = catIndex,
+                onSelectedIndexChange = { idx -> draftCategoryId = catList[idx].id },
+                modifier = Modifier.fillMaxWidth(),
+            )
 
             TextField(
                 value = draftNote,
@@ -420,7 +359,7 @@ fun PickupScreen(
                 },
                 label = "备注（选填，$NOTE_LIMIT 字以内）",
                 singleLine = true,
-                cornerRadius = if (endfield) 0.dp else TextFieldDefaults.CornerRadius,
+                cornerRadius = TextFieldDefaults.CornerRadius,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { save() }),
             )
@@ -556,7 +495,7 @@ private fun PlatformHeader(title: String, count: Int) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 4.dp, top = 6.dp),
+            .padding(start = 10.dp, top = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(

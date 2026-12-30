@@ -44,7 +44,7 @@ class AppSettings(context: Context) {
         private set
 
     var liquidTabBar by mutableStateOf(
-        prefs.getBoolean(KEY_GLASS, false) && isLiquidGlassSupportedSdk,
+        prefs.getBoolean(KEY_GLASS, true) && isLiquidGlassSupportedSdk,
     )
         private set
 
@@ -55,9 +55,6 @@ class AppSettings(context: Context) {
         private set
 
     var hitokotoEnabled by mutableStateOf(prefs.getBoolean(KEY_HITOKOTO, false))
-        private set
-
-    var endfieldTheme by mutableStateOf(prefs.getBoolean(KEY_ENDFIELD, false))
         private set
 
     /**
@@ -79,7 +76,10 @@ class AppSettings(context: Context) {
 
     /** 打开身份码后的快捷返回方式：PiP 小窗或 Android 16+ Live 通知（默认 PiP）。 */
     var quickReturnMode by mutableStateOf(
-        if (prefs.getString(KEY_QUICK_RETURN_MODE, QuickReturnMode.PIP.name) == QuickReturnMode.LIVE_NOTIFICATION.name) {
+        // Android 16 以下不支持 Live 更新（实况通知）：始终使用画中画。
+        if (com.dotexpc.app.pip.QuickReturnLiveNotification.isSdkSupported &&
+            prefs.getString(KEY_QUICK_RETURN_MODE, QuickReturnMode.PIP.name) == QuickReturnMode.LIVE_NOTIFICATION.name
+        ) {
             QuickReturnMode.LIVE_NOTIFICATION
         } else {
             QuickReturnMode.PIP
@@ -138,11 +138,6 @@ class AppSettings(context: Context) {
         prefs.edit().putBoolean(KEY_HITOKOTO, hitokotoEnabled).apply()
     }
 
-    fun toggleEndfieldTheme() {
-        endfieldTheme = !endfieldTheme
-        prefs.edit().putBoolean(KEY_ENDFIELD, endfieldTheme).apply()
-    }
-
     fun toggleHomeHeatmap() {
         homeHeatmapEnabled = !homeHeatmapEnabled
         prefs.edit().putBoolean(KEY_HEATMAP, homeHeatmapEnabled).apply()
@@ -154,8 +149,10 @@ class AppSettings(context: Context) {
     }
 
     fun selectQuickReturnMode(mode: QuickReturnMode) {
-        quickReturnMode = mode
-        prefs.edit().putString(KEY_QUICK_RETURN_MODE, mode.name).apply()
+        // Android 16 以下只允许画中画：忽略 Live 通知选择，并写回 PIP。
+        val effective = if (com.dotexpc.app.pip.QuickReturnLiveNotification.isSdkSupported) mode else QuickReturnMode.PIP
+        quickReturnMode = effective
+        prefs.edit().putString(KEY_QUICK_RETURN_MODE, effective.name).apply()
     }
 
     fun acceptTerms() {
@@ -180,7 +177,6 @@ class AppSettings(context: Context) {
         private const val KEY_GLASS = "liquid_tab_bar"
         private const val KEY_HOME_BG = "home_background"
         private const val KEY_HITOKOTO = "hitokoto_enabled"
-        private const val KEY_ENDFIELD = "endfield_theme"
         private const val KEY_HEATMAP = "home_heatmap_enabled"
         private const val KEY_HIDE_HOME = "hide_home_enabled"
         private const val KEY_QUICK_RETURN_MODE = "quick_return_mode"

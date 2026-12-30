@@ -1,29 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
+    <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Android 11+ 读取本机已安装的官方 App 列表，用于隐藏未安装的身份码入口（首次使用时申请）。 -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
-    <!-- 读取最近 7 天的短信以识别取件码（首次使用时申请；正文只在本机内存中识别，不上传）。 -->
     <uses-permission android:name="android.permission.READ_SMS" />
-    <!-- Android 13+ 运行时通知权限（仅 Live 通知模式用来显示快捷返回通知）。 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Android 16 Live Updates（实况通知）的非运行时权限：允许通知被系统提升为 Live 更新。 -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
 
-    <!-- Android 11+ 的包可见性：允许查询哪些浏览器提供应用内浏览（Custom Tabs）服务。 -->
     <queries>
         <intent>
             <action android:name="android.support.customtabs.action.CustomTabsService" />
         </intent>
-        <!-- 包可见性声明：未授予 QUERY_ALL_PACKAGES 时也仍能判断这几个官方 App 是否安装。 -->
         <package android:name="com.taobao.taobao" />
         <package android:name="com.xunmeng.pinduoduo" />
         <package android:name="com.cainiao.wireless" />
         <package android:name="com.jingdong.app.mall" />
         <package android:name="com.ss.android.ugc.aweme" />
         <package android:name="com.ss.android.ugc.aweme.lite" />
-        <!-- Android 11+ 解析京东/抖音的深链（不带包名的兜底时校验解析结果是否官方 App）。 -->
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="openapp.jdmobile" />
@@ -48,44 +43,18 @@
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
-            android:exported="false"
+            android:exported="true"
             android:screenOrientation="portrait"
             android:supportsPictureInPicture="true"
             android:resizeableActivity="true"
             android:theme="@style/Theme.dotExpc"
-            android:windowSoftInputMode="adjustResize" />
-
-        <!--
-          两个启动入口只有图标不同：默认蓝底靠这里的别名声明，终末地主题开启时
-          由 MainActivity 通过 PackageManager 切换启用状态。
-        -->
-        <activity-alias
-            android:name=".LauncherMiuix"
-            android:enabled="true"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher"
-            android:label="@string/app_name"
-            android:targetActivity=".MainActivity">
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity-alias>
+        </activity>
 
-        <activity-alias
-            android:name=".LauncherEndfield"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher_endfield"
-            android:label="@string/app_name"
-            android:targetActivity=".MainActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-
-        <!-- 只接收本应用自己的 PendingIntent 广播（关闭 Live 通知），不导出给外部应用。 -->
         <receiver
             android:name=".pip.QuickReturnDismissReceiver"
             android:exported="false" />

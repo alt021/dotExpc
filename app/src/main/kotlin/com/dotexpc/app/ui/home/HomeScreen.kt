@@ -57,9 +57,6 @@ import com.dotexpc.app.data.PickupStore
 import com.dotexpc.app.ui.component.AppButton
 import com.dotexpc.app.ui.component.AppButtonKind
 import com.dotexpc.app.ui.component.AppDialog
-import com.dotexpc.app.ui.theme.EfType
-import com.dotexpc.app.ui.theme.LocalEfColors
-import com.dotexpc.app.ui.theme.LocalEndfield
 import java.util.Calendar
 import kotlin.math.PI
 import kotlin.math.cos
@@ -81,7 +78,6 @@ fun HomeScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
-    val endfield = LocalEndfield.current
     val clipboard = LocalClipboardManager.current
     var showQuote by remember { mutableStateOf(false) }
     // 打开主页时拉一次，之后每小时检查一遍；store 内部按天去重，同一天不会重复请求。
@@ -138,7 +134,6 @@ fun HomeScreen(
                 ) {
                     val availableWidthPx = with(density) { maxWidth.toPx() }
                     val heroStyle = TextStyle(
-                        fontFamily = if (endfield) EfType.body else null,
                         fontSize = 34.sp,
                         lineHeight = 45.sp,
                         fontWeight = if (quote.isBlank()) FontWeight.SemiBold else FontWeight.Normal,
@@ -353,19 +348,10 @@ private fun measuredWidth(text: String, measurer: TextMeasurer, style: TextStyle
 private fun HomeGradient(modifier: Modifier = Modifier) {
     val colors = MiuixTheme.colorScheme
     val dark = colors.background.luminance() < 0.5f
-    val endfield = LocalEndfield.current
     // 终末地主色就是墨色，按同样的方式铺一层，只是压到平面皮肤能接受的程度。
-    val alpha = when {
-        endfield -> if (dark) 0.08f else 0.06f
-        dark -> 0.16f
-        else -> 0.18f
-    }
+    val alpha = if (dark) 0.16f else 0.18f
     // 普通主题：浅色保持主题主色（蓝色）渐变，深色改用白色渐变；终末地仍用墨色。
-    val top = when {
-        endfield -> colors.primary
-        dark -> Color.White
-        else -> colors.primary
-    }.copy(alpha = alpha)
+    val top = (if (dark) Color.White else colors.primary).copy(alpha = alpha)
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -442,15 +428,9 @@ private fun HomeDots(modifier: Modifier = Modifier) {
 @Composable
 private fun HomeContour(modifier: Modifier = Modifier) {
     val colors = MiuixTheme.colorScheme
-    val endfield = LocalEndfield.current
-    val lineColor = if (endfield) LocalEfColors.current.rule else colors.onSurface
-    val lineAlpha = if (endfield) {
-        1f
-    } else {
-        // 线条比点阵更连续，透明度再压一档，避免抢过正文。
-        if (colors.background.luminance() < 0.5f) 0.09f else 0.11f
-    }
-    val fadeStrength = if (endfield) 0.35f else 0.55f
+    val lineColor = colors.onSurface
+    val lineAlpha = if (colors.background.luminance() < 0.5f) 0.09f else 0.11f
+    val fadeStrength = 0.55f
     val statusBarTop = WindowInsets.statusBars.getTop(LocalDensity.current).toFloat()
 
     Canvas(modifier = modifier) {
