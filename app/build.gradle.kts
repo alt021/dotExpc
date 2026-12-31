@@ -6,7 +6,7 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-val appVersionName = "1.3.6-rc1"
+val appVersionName = "1.3.6-rc2"
 
 android {
     namespace = "com.dotexpc.app"
@@ -25,7 +25,7 @@ android {
         targetSdk = libs.versions.targetSdk.get().toInt()
         // 内部版本号规则：Major 直接拼（不补位，到 10 自然占两位） + Minor 三位补零 + Patch 两位补零。
         // 例：1.3.2 → 1 + 003 + 02 = 100302；1.3.0 → 1 + 003 + 00 = 100300。升级版本只需改 appVersionName。
-        // 预发布后缀（如 -rc1）只体现在 versionName，不参与内部版本号计算。
+        // 预发布后缀（如 -rc2）只体现在 versionName，不参与内部版本号计算。
         val baseVersion = appVersionName.substringBefore('-')
         val verParts = baseVersion.split('.')
         versionCode = (

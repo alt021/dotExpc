@@ -72,7 +72,10 @@ import com.dotexpc.app.ui.component.AppIcons
 import com.dotexpc.app.ui.component.AppTextButton
 import com.dotexpc.app.ui.component.HyperOsPage
 import com.dotexpc.app.ui.component.AppBarIconButton
+import com.dotexpc.app.ui.component.ClickAnchoredPositionProvider
 import com.dotexpc.app.ui.component.appScrollBehavior
+import com.dotexpc.app.ui.component.trackPressX
+import top.yukonga.miuix.kmp.basic.DropdownArrowEndAction
 import top.yukonga.miuix.kmp.basic.DropdownImpl
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -81,7 +84,6 @@ import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.overlay.OverlayListPopup
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -105,6 +107,10 @@ fun PickupScreen(
     var draftCategoryId by remember { mutableStateOf(Platform.TAOBAO.id) }
     var draftNote by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    // 分类下拉菜单：旧版手搓的圆角灰底整行点击条 + 锚点弹层（还原迁移前的分类选择器外观）。
+    var showPlatformMenu by remember { mutableStateOf(false) }
+    val platformTapX = remember { mutableFloatStateOf(0f) }
+    val platformAnchor = remember { ClickAnchoredPositionProvider(platformTapX) }
     // 当前分类模式与关键词（归类页的配置）。分类模式变化或关键词增删时，这里的类别列表随之变化。
     val classifySnapshot = classifyStore.snapshot()
     var showTidyConfirm by remember { mutableStateOf(false) }
@@ -166,6 +172,7 @@ fun PickupScreen(
         showEditor = false
         editing = null
         error = null
+        showPlatformMenu = false
         focusManager.clearFocus()
     }
 
@@ -338,16 +345,49 @@ fun PickupScreen(
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
             )
 
-            // 官方 OverlayDropdownPreference：自带起始标签、当前选中值与下拉动画
-            val catList = classifySnapshot.allCategories
-            val catIndex = catList.indexOfFirst { it.id == draftCategoryId }.coerceAtLeast(0)
-            OverlayDropdownPreference(
-                title = "分类",
-                items = catList.map { it.title },
-                selectedIndex = catIndex,
-                onSelectedIndexChange = { idx -> draftCategoryId = catList[idx].id },
-                modifier = Modifier.fillMaxWidth(),
-            )
+            // 下拉锚点必须和弹层在同一个布局节点里，否则菜单会从别处弹出。
+            Box {
+                val platformShape = RoundedCornerShape(16.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .trackPressX(platformTapX)
+                        .clip(platformShape)
+                        .background(colors.secondaryContainer)
+                        .clickable { showPlatformMenu = true }
+                        .padding(horizontal = 16.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = categoryTitle(classifySnapshot, draftCategoryId),
+                        style = MiuixTheme.textStyles.main,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    DropdownArrowEndAction(actionColor = colors.onSurfaceVariantSummary)
+                }
+                OverlayListPopup(
+                    show = showPlatformMenu,
+                    popupPositionProvider = platformAnchor,
+                    onDismissRequest = { showPlatformMenu = false },
+                ) {
+                    ListPopupColumn {
+                        // 出库方式模式：淘宝 / 拼多多 / 京东 / 抖音 / 未分类；
+                        // 存放地点模式：用户配置的每个关键词各一个类别 + 未分类。
+                        classifySnapshot.allCategories.forEachIndexed { index, category ->
+                            DropdownImpl(
+                                text = category.title,
+                                optionSize = classifySnapshot.allCategories.size,
+                                isSelected = category.id == draftCategoryId,
+                                index = index,
+                                onSelectedIndexChange = { selected ->
+                                    draftCategoryId = classifySnapshot.allCategories[selected].id
+                                    showPlatformMenu = false
+                                },
+                            )
+                        }
+                    }
+                }
+            }
 
             TextField(
                 value = draftNote,
